@@ -1,8 +1,12 @@
 from __future__ import annotations
 
+import re
+import warnings
+from io import BytesIO
 from typing import Any
 
 import requests
+from PIL import Image, UnidentifiedImageError
 
 
 class APIError(Exception):
@@ -120,12 +124,37 @@ class RecommenderAPIClient:
         }
         return self._request("POST", "/recommend/new-user", json=payload).json()
 
-    def get_poster_bytes(self, movie_id: int) -> bytes | None:
+    def get_poster_bytes(self, movie_id: int, poster_url: str | None = None) -> bytes | None:
+        """Fetch and decode optional art so HTTP/HTML/corrupt images cannot break a card."""
         url = f"{self.base_url}/posters/{int(movie_id)}"
+        if poster_url:
+            # Only the catalog's fixed TMDB thumbnail CDN is a valid external source.
+            if not re.fullmatch(
+                r"https://image\.tmdb\.org/t/p/w185/[A-Za-z0-9]+\.(?:jpg|png)", poster_url
+            ):
+                return None
+            url = poster_url
         try:
-            response = self.session.request("GET", url, timeout=self.timeout)
-        except requests.exceptions.RequestException:
+            response = self.session.request("GET", url, timeout=min(self.timeout, 3.0))
+            if response.status_code != 200 or len(response.content) > 5_000_000:
+                return None
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", Image.DecompressionBombWarning)
+                with Image.open(BytesIO(response.content)) as image:
+                    if image.format not in {"JPEG", "PNG"}:
+                        return None
+                    image.verify()
+                # Fully decode as well: truncated JPEGs can pass verify().
+                with Image.open(BytesIO(response.content)) as image:
+                    image.load()
+        except (
+            requests.exceptions.RequestException,
+            OSError,
+            ValueError,
+            SyntaxError,
+            UnidentifiedImageError,
+            Image.DecompressionBombError,
+            Image.DecompressionBombWarning,
+        ):
             return None
-        if response.status_code == 200:
-            return response.content
-        return None
+        return response.content

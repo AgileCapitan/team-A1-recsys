@@ -1,0 +1,49 @@
+name: Publish TMDB poster mapping
+
+on:
+  workflow_dispatch:
+    inputs:
+      catalog_key:
+        description: Versioned B2 catalog key (default SERVING_CATALOG_KEY or MovieLens v1)
+        required: false
+        default: ""
+      mapping_key:
+        description: Optional immutable revision key beside the catalog (default posters.json)
+        required: false
+        default: ""
+  schedule:
+    - cron: "0 5 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tmdb-poster-publish
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
+      B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+      B2_ENDPOINT: ${{ vars.B2_ENDPOINT }}
+      B2_REGION: ${{ vars.B2_REGION }}
+      B2_BUCKET: ${{ vars.B2_BUCKET }}
+      INPUT_CATALOG_KEY: ${{ inputs.catalog_key }}
+      INPUT_MAPPING_KEY: ${{ inputs.mapping_key }}
+      SERVING_CATALOG_KEY: ${{ vars.SERVING_CATALOG_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install catalog job dependencies
+        run: pip install 'requests>=2.31.0' 'boto3>=1.34'
+      - name: Match and publish verified mapping
+        run: |
+          python -m src.data.tmdb_posters publish \
+            --catalog-key "${INPUT_CATALOG_KEY:-${SERVING_CATALOG_KEY:-processed/movielens-1m/v1/movies.csv}}" \
+            --mapping-key "$INPUT_MAPPING_KEY"

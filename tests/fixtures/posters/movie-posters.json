@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "catalog_key": "processed/movielens-1m/v1/movies.csv",
+  "catalog_sha256": "7e6770f49c92c55fc2b9ad7b0d11a78d038f1c68d6b6839e61b3ddeb1319a5c0",
+  "posters": [
+    {
+      "movie_id": 10,
+      "tmdb_id": 9001,
+      "poster_url": "https://image.tmdb.org/t/p/w185/fixture10.jpg"
+    },
+    {
+      "movie_id": 20,
+      "tmdb_id": 9002,
+      "poster_url": "https://image.tmdb.org/t/p/w185/unavailable20.jpg"
+    }
+  ]
+}
