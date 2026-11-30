@@ -1,14 +1,14 @@
 schema: '2.0'
 stages:
   clean:
-    cmd: python -m src.data.cleaner --input compressed_data.csv.gz --output 
-      data/processed/ratings_clean.csv --report 
+    cmd: python -m src.data.cleaner --input data/raw/movielens-1m/ratings.csv 
+      --output data/processed/ratings_clean.csv --report 
       data/processed/cleaning_report.json
     deps:
-    - path: compressed_data.csv.gz
+    - path: data/raw/movielens-1m/ratings.csv
       hash: md5
-      md5: 6e91e8b74c5d666116c421c046c37bfd
-      size: 19543314
+      md5: 64b1271e7c62daafbd854b1ebd9fab6c
+      size: 80515425
     - path: src/data/cleaner.py
       hash: md5
       md5: 5dcdcb7ed264dfe738b3506599f3e481
@@ -16,11 +16,11 @@ stages:
     outs:
     - path: data/processed/cleaning_report.json
       hash: md5
-      md5: c6923046e2a44091f7e210e08e3b14de
-      size: 639
+      md5: 2e085cc5d03fe048c9cca897e81e9780
+      size: 628
     - path: data/processed/ratings_clean.csv
       hash: md5
-      md5: b44e6563d66287831279fe3b5ae7cda5
+      md5: 64b1271e7c62daafbd854b1ebd9fab6c
       size: 80515425
   features:
     cmd: python -m src.data.features --train data/processed/split/train.csv 
@@ -28,16 +28,16 @@ stages:
     deps:
     - path: data/processed/split/test.csv
       hash: md5
-      md5: fc337bf44a48e0ce0e2d2256b1793992
+      md5: 06fc08a7f7c7c2134bea95fc5fd5590b
       size: 15915859
     - path: data/processed/split/train.csv
       hash: md5
-      md5: b28aaff5dd7881e7b7a0b6acfff46dbb
+      md5: 296bb5dd2c247726f0d99bf0d72c518c
       size: 64599667
     - path: src/data/features.py
       hash: md5
-      md5: d10f033a1f772c6eceb5c22b94bd5353
-      size: 13688
+      md5: 02b4a456f8a5eef7a2895c159c651015
+      size: 13990
     outs:
     - path: data/processed/features
       hash: md5
@@ -50,12 +50,12 @@ stages:
     deps:
     - path: data/processed/ratings_clean.csv
       hash: md5
-      md5: b44e6563d66287831279fe3b5ae7cda5
+      md5: 64b1271e7c62daafbd854b1ebd9fab6c
       size: 80515425
     - path: src/data/split.py
       hash: md5
-      md5: 29244698f5bc4e5f43e01b02d5b5fb6a
-      size: 3026
+      md5: b4a96ef76cd4b9c5f1c03ec9f1c2ce9e
+      size: 3101
     outs:
     - path: data/processed/split/report.json
       hash: md5
@@ -63,9 +63,30 @@ stages:
       size: 254
     - path: data/processed/split/test.csv
       hash: md5
-      md5: fc337bf44a48e0ce0e2d2256b1793992
+      md5: 06fc08a7f7c7c2134bea95fc5fd5590b
       size: 15915859
     - path: data/processed/split/train.csv
       hash: md5
-      md5: b28aaff5dd7881e7b7a0b6acfff46dbb
+      md5: 296bb5dd2c247726f0d99bf0d72c518c
       size: 64599667
+  fetch:
+    cmd: python -m src.data.fetch_dataset --output 
+      data/raw/movielens-1m/ratings.csv
+    deps:
+    - path: src/data/fetch_dataset.py
+      hash: md5
+      md5: 613292dc4d7db97de6a8a8380950f05e
+      size: 6152
+    - path: src/data/storage.py
+      hash: md5
+      md5: c1991d1e478704dc4fc59c22f6272828
+      size: 4297
+    outs:
+    - path: data/raw/movielens-1m/ratings.csv
+      hash: md5
+      md5: 64b1271e7c62daafbd854b1ebd9fab6c
+      size: 80515425
+    - path: data/raw/movielens-1m/source.json
+      hash: md5
+      md5: 11e9aaa51f977c751b8a2f05e95fb151
+      size: 478
