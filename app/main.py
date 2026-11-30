@@ -1,4 +1,3 @@
-
 from __future__ import annotations
 
 import os
@@ -106,9 +105,7 @@ def render_onboarding(
 
     st.subheader("Genres")
     if GENRE_INPUT_KEY not in st.session_state:
-        st.session_state[GENRE_INPUT_KEY] = [
-            genre for genre in genres if genre in available
-        ]
+        st.session_state[GENRE_INPUT_KEY] = [genre for genre in genres if genre in available]
 
     selected = st.multiselect(
         "Genres you enjoy",
@@ -168,9 +165,7 @@ def render_onboarding(
                                 "rating": rating,
                             }
 
-                    submitted = st.form_submit_button(
-                        "Save ratings", type="primary"
-                    )
+                    submitted = st.form_submit_button("Save ratings", type="primary")
 
                 if submitted:
                     if len(new_ratings) != len(chosen):
@@ -203,9 +198,7 @@ def render_metrics(
     highest = favorite["rating"]
     average = sum(entry["rating"] for entry in ratings.values()) / len(ratings)
 
-    favorite_column, highest_column, average_column, genre_column = st.columns(
-        [2, 1, 1, 1.25]
-    )
+    favorite_column, highest_column, average_column, genre_column = st.columns([2, 1, 1, 1.25])
     favorite_column.metric("Favorite movie", favorite["title"])
     highest_column.metric("Highest rating", f"{highest} / 5")
     average_column.metric("Average rating", f"{average:.1f} / 5")
@@ -278,9 +271,7 @@ def render_movie_card(
 ) -> None:
     with st.container(border=True):
         poster = (
-            client.get_poster_bytes(int(movie["movie_id"]))
-            if movie.get("has_poster")
-            else None
+            client.get_poster_bytes(int(movie["movie_id"])) if movie.get("has_poster") else None
         )
 
         if poster:
@@ -381,9 +372,7 @@ def render_my_ratings(
 
             updated[movie_id] = {**entry, "rating": rating}
 
-        submitted = st.form_submit_button(
-            "Save edits and view recommendations", type="primary"
-        )
+        submitted = st.form_submit_button("Save edits and view recommendations", type="primary")
 
     if submitted and persist_profile(genres, updated):
         st.session_state.pop(PENDING_RATING_KEY, None)
@@ -402,9 +391,7 @@ def main() -> None:
     genres = st.session_state.get(GENRES_KEY, [])
     ratings = st.session_state.get(RATINGS_KEY, {})
 
-    default_page = (
-        "Recommendations" if genres and len(ratings) >= MIN_RATINGS else "Onboarding"
-    )
+    default_page = "Recommendations" if genres and len(ratings) >= MIN_RATINGS else "Onboarding"
     next_page = st.session_state.pop(NEXT_PAGE_KEY, None)
     if next_page is not None:
         st.session_state[PAGE_KEY] = next_page

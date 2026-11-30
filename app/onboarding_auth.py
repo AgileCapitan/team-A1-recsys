@@ -66,9 +66,7 @@ def authenticate(username: str, password: str) -> sqlite3.Row | None:
 
     if record is None:
         return None
-    if not hmac.compare_digest(
-        password_hash(password, record["salt"]), record["password_hash"]
-    ):
+    if not hmac.compare_digest(password_hash(password, record["salt"]), record["password_hash"]):
         return None
     return record
 
