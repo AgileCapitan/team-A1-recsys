@@ -61,7 +61,8 @@ def test_api_client_end_to_end_with_fastapi(tmp_path, monkeypatch):
     predictor = _build_fixture_predictor(tmp_path)
     posters_dir = tmp_path / "posters"
     posters_dir.mkdir()
-    (posters_dir / "50.jpg").write_bytes(b"jpeg-bytes")
+    poster = (Path(__file__).parent / "fixtures/posters/thumbnail.jpg").read_bytes()
+    (posters_dir / "50.jpg").write_bytes(poster)
     monkeypatch.setenv("POSTERS_DIR", str(posters_dir))
 
     app.dependency_overrides[get_predictor] = lambda: predictor
@@ -94,7 +95,7 @@ def test_api_client_end_to_end_with_fastapi(tmp_path, monkeypatch):
         assert user_recs["user_id"] == 1
         assert len(user_recs["recommendations"]) == 2
 
-        assert api_client.get_poster_bytes(50) == b"jpeg-bytes"
+        assert api_client.get_poster_bytes(50) == poster
         assert api_client.get_poster_bytes(999) is None
     finally:
         app.dependency_overrides.clear()
@@ -137,3 +138,30 @@ def test_api_client_handles_connection_and_timeout_errors():
 
     # Poster helper degrades gracefully on network errors.
     assert api_client.get_poster_bytes(1) is None
+
+
+def test_poster_urls_for_both_recommendation_flows_and_rating_options(tmp_path, monkeypatch):
+    fixture = Path(__file__).parent / "fixtures/posters"
+    monkeypatch.setenv("CATALOG_PATH", str(fixture / "movie-catalog.csv"))
+    monkeypatch.setenv("POSTER_MAPPING_PATH", str(fixture / "movie-posters.json"))
+    predictor = _build_fixture_predictor(tmp_path)
+    app.dependency_overrides[get_predictor] = lambda: predictor
+    try:
+        test_client = TestClient(app)
+        options = test_client.get("/catalog/options", params={"genres": "Action"}).json()["movies"]
+        assert next(movie for movie in options if movie["movie_id"] == 10)["poster_url"].endswith(
+            "fixture10.jpg"
+        )
+        assert next(movie for movie in options if movie["movie_id"] == 30)["poster_url"] is None
+        existing = test_client.post("/recommend", json={"user_id": 999, "top_k": 5}).json()
+        new_user = test_client.post(
+            "/recommend/new-user",
+            json={"genres": ["Action", "Comedy"], "ratings": {30: 5, 40: 4, 50: 3}, "top_k": 5},
+        ).json()
+        for response in (existing, new_user):
+            movies = {movie["movie_id"]: movie for movie in response["recommendations"]}
+            assert movies[10]["poster_url"].endswith("fixture10.jpg")
+            assert movies[10]["has_poster"] is True
+        assert all(movie["movie_id"] not in {30, 40, 50} for movie in new_user["recommendations"])
+    finally:
+        app.dependency_overrides.clear()

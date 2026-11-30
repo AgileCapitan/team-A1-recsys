@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 import streamlit as st
@@ -57,6 +58,30 @@ PAGE_STYLE = """
 }
 </style>
 """
+
+
+@st.cache_data(ttl=3600, max_entries=512, show_spinner=False)
+def fetch_poster(base_url: str, movie_id: int, poster_url: str | None) -> bytes | None:
+    return RecommenderAPIClient(base_url).get_poster_bytes(movie_id, poster_url)
+
+
+def render_poster(movie: dict[str, Any], client: RecommenderAPIClient):
+    """Return a details container even when optional artwork is unavailable."""
+    poster = None
+    if movie.get("poster_url") or movie.get("has_poster"):
+        poster = fetch_poster(client.base_url, int(movie["movie_id"]), movie.get("poster_url"))
+    if poster:
+        image_column, details = st.columns([1, 5])
+        image_column.image(poster, width=95)
+        return details
+    return st.container()
+
+
+def render_credits() -> None:
+    with st.expander("Credits"):
+        st.image(str(Path(__file__).parent / "assets" / "tmdb.svg"), width=130)
+        st.write("This product uses the TMDB API but is not endorsed or certified by TMDB.")
+        st.markdown("Movie images provided by [TMDB](https://www.themoviedb.org).")
 
 
 def go_to(page: str) -> None:
@@ -168,13 +193,14 @@ def render_onboarding(
 
                     for movie_id in chosen:
                         title = options[movie_id]["title"]
-                        rating = st.selectbox(
-                            title,
-                            options=[1, 2, 3, 4, 5],
-                            index=None,
-                            placeholder="Choose a rating",
-                            key=f"onboarding_rating:{batch}:{movie_id}",
-                        )
+                        with render_poster(options[movie_id], client):
+                            rating = st.selectbox(
+                                title,
+                                options=[1, 2, 3, 4, 5],
+                                index=None,
+                                placeholder="Choose a rating",
+                                key=f"onboarding_rating:{batch}:{movie_id}",
+                            )
                         if rating is not None:
                             new_ratings[movie_id] = {
                                 "title": title,
@@ -286,17 +312,7 @@ def render_movie_card(
     ratings: dict[int, dict[str, Any]],
 ) -> None:
     with st.container(border=True):
-        poster = (
-            client.get_poster_bytes(int(movie["movie_id"])) if movie.get("has_poster") else None
-        )
-
-        if poster:
-            image_column, details = st.columns([1, 5])
-            image_column.image(poster, width=95)
-        else:
-            details = st.container()
-
-        with details:
+        with render_poster(movie, client):
             st.subheader(f"{rank}. {movie['title']}")
             metadata = list(movie.get("genres") or [])
             if movie.get("release_year"):
@@ -425,6 +441,7 @@ def render_my_ratings(
 def main() -> None:
     st.set_page_config(page_title="Movie Recommender", layout="wide")
     st.markdown(PAGE_STYLE, unsafe_allow_html=True)
+    render_credits()
 
     if not render_auth_gate():
         return

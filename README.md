@@ -2,6 +2,9 @@
 
 ML-based movie recommender system (Agile + MLOps).
 
+Movie poster catalog automation, credentials, API schema and live acceptance:
+[TMDB posters (US7.1)](docs/tmdb-posters.md).
+
 ## 🌐 Live Cloud Deployment (US7.2)
 
 The application is deployed on an Oracle Cloud Infrastructure VM instance and orchestrated via Docker Compose with automated GitHub Actions CI/CD.

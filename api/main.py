@@ -19,6 +19,7 @@ from api.schemas import (
     RecommendationRequest,
     RecommendationResponse,
 )
+from src.serving.posters import load_poster_urls
 from src.serving.predictor import BasePredictor, ModelPredictor, create_predictor
 
 DEFAULT_POSTERS_DIR = "artifacts/posters"
@@ -49,6 +50,13 @@ def _has_poster(movie_id: int) -> bool:
     return (_posters_dir() / f"{movie_id}.jpg").is_file()
 
 
+def _poster_fields(movie_id: int) -> dict:
+    catalog = Path(os.getenv("CATALOG_PATH", "artifacts/movie-catalog.csv"))
+    mapping = Path(os.getenv("POSTER_MAPPING_PATH", str(catalog.with_name("movie-posters.json"))))
+    url = load_poster_urls(mapping, catalog).get(movie_id)
+    return {"poster_url": url, "has_poster": bool(url) or _has_poster(movie_id)}
+
+
 def _to_movie_recommendation(rec: dict) -> MovieRecommendation:
     movie_id = int(rec["movie_id"])
     return MovieRecommendation(
@@ -57,7 +65,7 @@ def _to_movie_recommendation(rec: dict) -> MovieRecommendation:
         score=float(rec["score"]),
         genres=list(rec.get("genres", [])),
         release_year=rec.get("release_year"),
-        has_poster=_has_poster(movie_id),
+        **_poster_fields(movie_id),
     )
 
 
@@ -225,7 +233,9 @@ def catalog_options(
         ) from exc
 
     return CatalogOptionsResponse(
-        movies=[CatalogMovie(**movie) for movie in movies],
+        movies=[
+            CatalogMovie(**movie, **_poster_fields(int(movie["movie_id"]))) for movie in movies
+        ],
         model_version=model_predictor.model_version,
     )
 

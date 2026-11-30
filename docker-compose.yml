@@ -22,6 +22,7 @@ services:
       - MODEL_ARTIFACT_PATH=${MODEL_ARTIFACT_PATH:-/app/artifacts/movielens-v1.joblib}
       - CATALOG_PATH=${CATALOG_PATH:-/app/artifacts/movie-catalog.csv}
       - POSTERS_DIR=${POSTERS_DIR:-/app/artifacts/posters}
+      - POSTER_MAPPING_PATH=${POSTER_MAPPING_PATH:-/app/artifacts/movie-posters.json}
       - ALLOW_FALLBACK_PREDICTOR=${ALLOW_FALLBACK_PREDICTOR:-true}
     volumes:
       - "${ARTIFACTS_DIR:-./artifacts}:/app/artifacts:ro"

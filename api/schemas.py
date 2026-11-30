@@ -29,6 +29,7 @@ class MovieRecommendation(BaseModel):
     genres: list[str] = Field(default_factory=list, description="Movie genres.")
     release_year: int | None = Field(default=None, description="Movie release year.")
     has_poster: bool = Field(default=False, description="Whether a poster image is available.")
+    poster_url: str | None = Field(default=None, description="Optional public TMDB thumbnail URL.")
 
 
 class RecommendationResponse(BaseModel):
@@ -63,6 +64,8 @@ class CatalogMovie(BaseModel):
     title: str = Field(..., description="Title of the movie.")
     genres: list[str] = Field(default_factory=list, description="Movie genres.")
     release_year: int | None = Field(default=None, description="Movie release year.")
+    has_poster: bool = Field(default=False)
+    poster_url: str | None = Field(default=None, description="Optional public TMDB thumbnail URL.")
 
 
 class CatalogOptionsResponse(BaseModel):
