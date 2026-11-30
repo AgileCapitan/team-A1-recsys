@@ -47,6 +47,9 @@ services:
       - API_URL=http://backend:8000
       - PORT=8501
       - PYTHONUNBUFFERED=1
+      - ONBOARDING_DB_PATH=/app/user-data/onboarding.sqlite3
+    volumes:
+      - onboarding-data:/app/user-data
     depends_on:
       backend:
         condition: service_healthy
@@ -127,3 +130,4 @@ volumes:
   mlflow-data:
   caddy-data:
   caddy-config:
+  onboarding-data:

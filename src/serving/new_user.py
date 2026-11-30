@@ -53,7 +53,7 @@ class NewUserRecommender:
         self,
         bundle: dict[str, Any],
         catalog_path: Path,
-        regularization: float = 3.0,
+        regularization: float,
     ) -> None:
         self.model = bundle["model"]
         self.model_version = bundle["model_version"]
@@ -117,11 +117,12 @@ class NewUserRecommender:
             raise ValueError("Each rating must be a whole number from 1 to 5.")
         if not 1 <= top_k <= 20:
             raise ValueError("Choose between 1 and 20 recommendations.")
-
-        for movie_id in ratings:
-            movie = self.catalog.get(movie_id)
-            if movie is None or selected_genres.isdisjoint(movie["genres"]):
-                raise ValueError("Rate movies from your selected genres.")
+        if any(movie_id not in self.catalog for movie_id in ratings):
+            raise ValueError("Every rated movie must be in the trained catalog.")
+        if not any(
+            not selected_genres.isdisjoint(self.catalog[movie_id]["genres"]) for movie_id in ratings
+        ):
+            raise ValueError("Rate at least one movie from the selected genres.")
 
         model = self.model
         rated_columns = model.movie_ids.get_indexer(list(ratings))

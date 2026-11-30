@@ -116,6 +116,13 @@ def test_model_predictor_new_user_scoring_and_validation(tmp_path):
     with pytest.raises(ValueError, match="3 and 10"):
         predictor.recommend_new_user(genres=["Action"], ratings={}, top_k=5)
 
+    with pytest.raises(ValueError, match="3 and 10"):
+        predictor.recommend_new_user(
+            genres=["Action"],
+            ratings={movie_id: 5 for movie_id in range(11)},
+            top_k=5,
+        )
+
     with pytest.raises(ValueError, match="available genre"):
         predictor.recommend_new_user(genres=[], ratings=rated, top_k=5)
 
