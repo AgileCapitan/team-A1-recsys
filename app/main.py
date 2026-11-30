@@ -11,6 +11,7 @@ try:
     from app.onboarding_auth import (
         GENRES_KEY,
         RATINGS_KEY,
+        delete_rating,
         render_auth_gate,
         save_profile,
     )
@@ -19,6 +20,7 @@ except ModuleNotFoundError:  # When launched directly from app/
     from onboarding_auth import (
         GENRES_KEY,
         RATINGS_KEY,
+        delete_rating,
         render_auth_gate,
         save_profile,
     )
@@ -73,6 +75,20 @@ def persist_profile(
 
     st.session_state[GENRES_KEY] = list(genres)
     st.session_state[RATINGS_KEY] = ratings
+    return True
+
+
+def delete_saved_rating(movie_id: int) -> bool:
+    """Persist removal of a single rated movie and update session state."""
+    try:
+        remaining = delete_rating(movie_id)
+    except (OSError, sqlite3.Error, LookupError):
+        st.error("Your changes couldn’t be saved. Please try again.")
+        return False
+
+    st.session_state[RATINGS_KEY] = remaining
+    st.session_state.pop(f"onboarding_edit_rating:{movie_id}", None)
+    st.session_state.pop(PENDING_RATING_KEY, None)
     return True
 
 
@@ -340,44 +356,70 @@ def render_my_ratings(
     ratings: dict[int, dict[str, Any]],
 ) -> None:
     st.title("My Ratings")
-    st.write("Review, compare, and update your saved movie ratings.")
+    st.write("Review, compare, update, or delete your saved movie ratings.")
 
     if not ratings:
         st.info("Your saved ratings will appear here.")
         st.button("Go to onboarding", on_click=go_to, args=("Onboarding",))
         return
 
-    st.caption(f"{len(ratings)} movies rated")
+    st.caption(f"{len(ratings)} {'movie' if len(ratings) == 1 else 'movies'} rated")
 
-    with st.form("onboarding_edit_ratings"):
-        updated: dict[int, dict[str, Any]] = {}
-        for movie_id, entry in sorted(
-            ratings.items(), key=lambda item: item[1]["title"].casefold()
-        ):
-            rating = st.selectbox(
-                entry["title"],
-                options=[1, 2, 3, 4, 5],
-                index=entry["rating"] - 1,
-                key=f"onboarding_edit_rating:{movie_id}",
-            )
-
-            predicted = entry.get("predicted_rating")
-            if predicted is not None:
-                difference = entry["rating"] - predicted
-                st.caption(
-                    f"Original prediction: {predicted:.2f} · "
-                    f"Your saved rating: {entry['rating']}/5 · "
-                    f"Difference: {difference:+.2f}"
+    updated: dict[int, dict[str, Any]] = {}
+    for movie_id, entry in sorted(ratings.items(), key=lambda item: item[1]["title"].casefold()):
+        with st.container(border=True):
+            rating_col, action_col = st.columns([4, 1])
+            with rating_col:
+                rating = st.selectbox(
+                    entry["title"],
+                    options=[1, 2, 3, 4, 5],
+                    index=entry["rating"] - 1,
+                    key=f"onboarding_edit_rating:{movie_id}",
                 )
+
+                predicted = entry.get("predicted_rating")
+                if predicted is not None:
+                    difference = entry["rating"] - predicted
+                    st.caption(
+                        f"Original prediction: {predicted:.2f} · "
+                        f"Your saved rating: {entry['rating']}/5 · "
+                        f"Difference: {difference:+.2f}"
+                    )
+
+            with action_col:
+                st.write("")
+                if st.button("Delete", key=f"onboarding_delete_rating:{movie_id}"):
+                    if delete_saved_rating(movie_id):
+                        st.rerun()
 
             updated[movie_id] = {**entry, "rating": rating}
 
-        submitted = st.form_submit_button("Save edits and view recommendations", type="primary")
-
-    if submitted and persist_profile(genres, updated):
-        st.session_state.pop(PENDING_RATING_KEY, None)
-        st.session_state[NEXT_PAGE_KEY] = "Recommendations"
-        st.rerun()
+    if len(ratings) >= MIN_RATINGS:
+        if st.button(
+            "Save edits and view recommendations",
+            type="primary",
+            key="onboarding_save_edits",
+        ):
+            if persist_profile(genres, updated):
+                st.session_state.pop(PENDING_RATING_KEY, None)
+                st.session_state[NEXT_PAGE_KEY] = "Recommendations"
+                st.rerun()
+    else:
+        remaining_to_start = MIN_RATINGS - len(ratings)
+        movie_label = "movie" if remaining_to_start == 1 else "movies"
+        st.info(
+            f"Rate {remaining_to_start} more {movie_label} in Onboarding to see recommendations."
+        )
+        if st.button("Save edits", type="primary", key="onboarding_save_edits"):
+            if persist_profile(genres, updated):
+                st.session_state.pop(PENDING_RATING_KEY, None)
+                st.rerun()
+        st.button(
+            "Go to onboarding",
+            on_click=go_to,
+            args=("Onboarding",),
+            key="onboarding_my_ratings_to_onboarding",
+        )
 
 
 def main() -> None:

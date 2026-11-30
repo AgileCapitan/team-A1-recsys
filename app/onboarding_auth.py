@@ -79,6 +79,28 @@ def save_profile(genres: list[str], ratings: dict[int, dict]) -> None:
         )
 
 
+def delete_rating(movie_id: int, username: str | None = None) -> dict[int, dict]:
+    """Delete a single saved rating for the active user and return the remaining ratings."""
+    active_user = username if username is not None else st.session_state[AUTH_KEY]
+    with open_database() as connection:
+        record = connection.execute(
+            "SELECT ratings_json FROM users WHERE username = ?",
+            (active_user,),
+        ).fetchone()
+        if record is None:
+            raise LookupError(f"User {active_user!r} not found.")
+
+        ratings = {
+            int(saved_id): entry for saved_id, entry in json.loads(record["ratings_json"]).items()
+        }
+        ratings.pop(int(movie_id), None)
+        connection.execute(
+            "UPDATE users SET ratings_json = ? WHERE username = ?",
+            (json.dumps(ratings), active_user),
+        )
+    return ratings
+
+
 def clear_onboarding_state() -> None:
     for key in list(st.session_state):
         if key.startswith("onboarding_"):
