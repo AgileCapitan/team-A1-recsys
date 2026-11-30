@@ -151,6 +151,7 @@ class RecommenderAPIClient:
             requests.exceptions.RequestException,
             OSError,
             ValueError,
+            SyntaxError,
             UnidentifiedImageError,
             Image.DecompressionBombError,
             Image.DecompressionBombWarning,

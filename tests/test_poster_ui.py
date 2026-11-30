@@ -1,9 +1,11 @@
 import json
+from io import BytesIO
 from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
 import requests
+from PIL import Image
 from streamlit.testing.v1 import AppTest
 
 from app import main, onboarding_auth
@@ -13,7 +15,9 @@ FIXTURE = Path(__file__).parent / "fixtures/posters"
 URL = "https://image.tmdb.org/t/p/w185/fixture10.jpg"
 
 
-@pytest.mark.parametrize("failure", ["404", "timeout", "html", "corrupt", "truncated", "external"])
+@pytest.mark.parametrize(
+    "failure", ["404", "timeout", "html", "corrupt", "bad_png", "truncated", "external"]
+)
 def test_client_handles_unavailable_or_invalid_images(failure):
     session = Mock()
     image = (FIXTURE / "thumbnail.jpg").read_bytes()
@@ -26,6 +30,12 @@ def test_client_handles_unavailable_or_invalid_images(failure):
         session.request.return_value.content = b"<html>Service unavailable</html>"
     elif failure == "corrupt":
         session.request.return_value.content = b"\xff\xd8\xff\xe0bad jpeg"
+    elif failure == "bad_png":
+        buffer = BytesIO()
+        Image.new("RGB", (10, 20)).save(buffer, format="PNG")
+        png = bytearray(buffer.getvalue())
+        png[png.index(b"IDAT") + 4] ^= 1  # Break the data checksum, preserving the PNG header.
+        session.request.return_value.content = bytes(png)
     elif failure == "truncated":
         session.request.return_value.content = image[:-20]
     client = RecommenderAPIClient("http://backend", session=session)
