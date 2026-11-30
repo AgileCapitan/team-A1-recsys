@@ -97,7 +97,8 @@ def test_card_keeps_title_and_persists_rating_for_every_poster_state(
     assert len(images) == (2 if artwork == "matched" else 1)
     assert any("not endorsed or certified by TMDB" in text.value for text in at.markdown)
     next(button for button in at.button if button.label == "Rate this movie").click().run()
-    at.selectbox[0].select(5).run()
+    # Form values are sent together with submission, as in a browser.
+    at.selectbox[0].select(5)
     next(button for button in at.button if button.label == "Save rating").click().run()
     assert not at.exception
     account = onboarding_auth.authenticate("viewer", "fixture-password")
