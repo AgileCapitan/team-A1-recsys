@@ -204,14 +204,31 @@ container reads only local files mounted read-only from `./artifacts` into
 
 ## Data preparation pipeline (US3.2, DVC)
 
-The raw dataset `compressed_data.csv.gz` is cleaned, split and turned into
-model-ready feature tables by a three-stage DVC pipeline defined in `dvc.yaml`:
+The latest published B2 release (`processed/movielens-1m/vN/ratings.csv`) is
+downloaded, cleaned, split and turned into model-ready feature tables by a
+four-stage DVC pipeline defined in `dvc.yaml`:
 
 | Stage | Command | Output |
 | :--- | :--- | :--- |
+| `fetch` | `python -m src.data.fetch_dataset` | `data/raw/movielens-1m/ratings.csv` + `source.json` |
 | `clean` | `python -m src.data.cleaner` | `data/processed/ratings_clean.csv` + `cleaning_report.json` |
 | `split` | `python -m src.data.split` | `data/processed/split/{train,test}.csv` + `report.json` |
 | `features` | `python -m src.data.features` | `data/processed/features/{ratings_train,ratings_test,users,movies}.csv` + `report.json` |
+
+**Fetch** needs the `B2_*` environment variables (see above). It picks the
+highest `vN/` under `processed/movielens-1m/` that has a `manifest.json`, the
+same rule as `src/models/train_from_b2.py`, so data preparation and training
+use the same release. It refuses `ratings.csv` unless its SHA-256 and size match
+the manifest, adds `release_year` (taken from the `(YYYY)` at the end of the
+title, used by the feature stage), and records the version, URIs and checksums
+in `data/raw/movielens-1m/source.json`.
+
+`fetch` checks B2 on every `dvc repro` (`always_changed`). It downloads only
+when a newer release exists or the local file was modified. When nothing
+changed, its output is identical, so `clean`, `split` and `features` are
+skipped. After a new release is picked up, commit the updated `dvc.lock`. To
+pin a release instead, add `--prefix processed/movielens-1m/vN/` to the
+`fetch` command.
 
 ```bash
 python -m pip install -r requirements.txt

@@ -1,11 +1,28 @@
-# Data preparation pipeline (US3.2). Run with: dvc repro
-# clean -> split (chronological, same rule as the evaluation notebook) -> features (train-fitted)
+# Data preparation pipeline. Run with: dvc repro (needs the B2_* environment variables)
+# fetch (latest verified release from Backblaze B2) -> clean -> split (chronological, same rule
+# as the evaluation notebook) -> features (train-fitted)
 # Downstream stages (train / evaluate, US5.2) can depend on data/processed/features.
+# fetch checks B2 on every run (always_changed) and downloads only when a newer release exists;
+# when the release is unchanged its output is identical, so clean/split/features are skipped.
+# Add --prefix processed/movielens-1m/vN/ to the fetch command to pin a release.
 stages:
-  clean:
-    cmd: python -m src.data.cleaner --input compressed_data.csv.gz --output data/processed/ratings_clean.csv --report data/processed/cleaning_report.json
+  fetch:
+    cmd: python -m src.data.fetch_dataset --output data/raw/movielens-1m/ratings.csv
+    always_changed: true
     deps:
-      - compressed_data.csv.gz
+      - src/data/fetch_dataset.py
+      - src/data/storage.py
+    outs:
+      - data/raw/movielens-1m/ratings.csv:
+          persist: true
+      - data/raw/movielens-1m/source.json:
+          cache: false
+          persist: true
+
+  clean:
+    cmd: python -m src.data.cleaner --input data/raw/movielens-1m/ratings.csv --output data/processed/ratings_clean.csv --report data/processed/cleaning_report.json
+    deps:
+      - data/raw/movielens-1m/ratings.csv
       - src/data/cleaner.py
     outs:
       - data/processed/ratings_clean.csv
