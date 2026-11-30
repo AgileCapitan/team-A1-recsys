@@ -234,6 +234,53 @@ def test_new_user_and_catalog_validation_and_missing_catalog_errors(tmp_path):
         app.dependency_overrides.clear()
 
 
+def test_new_user_endpoint_supports_more_than_ten_ratings(tmp_path):
+    ratings_rows = ["user_id,movie_id,rating,title"]
+    for movie_id in range(1, 15):
+        user_id = ((movie_id - 1) % 5) + 1
+        rating = ((movie_id - 1) % 5) + 1
+        ratings_rows.append(f"{user_id},{movie_id},{rating},Movie {movie_id} (200{movie_id % 10})")
+
+    ratings_csv = tmp_path / "ratings_large.csv"
+    ratings_csv.write_text("\n".join(ratings_rows) + "\n", encoding="utf-8")
+    model_path = tmp_path / "model_large.joblib"
+    train_and_save(ratings_csv, model_path)
+
+    catalog_path = tmp_path / "catalog_large.csv"
+    with catalog_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["movie_id", "title", "genres", "release_year"])
+        for movie_id in range(1, 15):
+            genres = "Action" if movie_id <= 13 else "Comedy"
+            writer.writerow(
+                [str(movie_id), f"Movie {movie_id} (200{movie_id % 10})", genres, "2000"]
+            )
+
+    predictor = ModelPredictor(model_path=model_path, catalog_path=catalog_path)
+    app.dependency_overrides[get_predictor] = lambda: predictor
+    try:
+        eleven_ratings = {str(movie_id): ((movie_id - 1) % 5) + 1 for movie_id in range(1, 12)}
+        resp = client.post(
+            "/recommend/new-user",
+            json={"genres": ["Action"], "ratings": eleven_ratings, "top_k": 5},
+        )
+        assert resp.status_code == 200
+        recs = resp.json()["recommendations"]
+        assert recs
+        rated_ids = set(range(1, 12))
+        assert all(rec["movie_id"] not in rated_ids for rec in recs)
+        assert all("Action" in rec["genres"] for rec in recs)
+
+        too_few = client.post(
+            "/recommend/new-user",
+            json={"genres": ["Action"], "ratings": {"1": 5, "2": 4}, "top_k": 5},
+        )
+        assert too_few.status_code == 422
+        assert "at least 3" in too_few.json()["detail"]
+    finally:
+        app.dependency_overrides.clear()
+
+
 @pytest.mark.parametrize(
     "invalid_payload,expected_error_field",
     [
