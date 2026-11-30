@@ -113,7 +113,7 @@ def test_api_client_extracts_validation_and_server_errors(tmp_path):
         with pytest.raises(APIError) as exc_info:
             api_client.recommend_new_user(genres=["Action"], ratings={10: 5}, top_k=5)
         assert exc_info.value.status_code == 422
-        assert "3 and 10" in exc_info.value.detail
+        assert "at least 3" in exc_info.value.detail
 
         with pytest.raises(APIError) as exc_info_2:
             api_client.recommend_for_user(user_id=0, top_k=5)

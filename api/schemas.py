@@ -81,7 +81,7 @@ class NewUserRecommendationRequest(BaseModel):
     )
     ratings: dict[int, int] = Field(
         ...,
-        description="Mapping from movie_id to integer rating (1-5), 3 to 10 movies.",
+        description="Mapping from movie_id to integer rating (1-5), at least 3 movies.",
         examples=[{1: 5, 260: 4, 2571: 5}],
     )
     top_k: int = Field(

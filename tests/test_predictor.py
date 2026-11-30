@@ -113,21 +113,51 @@ def test_model_predictor_new_user_scoring_and_validation(tmp_path):
     assert all(set(rec["genres"]) & {"Action", "Comedy"} for rec in recs)
 
     # Empty / insufficient ratings raise ValueError explicitly.
-    with pytest.raises(ValueError, match="3 and 10"):
+    with pytest.raises(ValueError, match="at least 3"):
         predictor.recommend_new_user(genres=["Action"], ratings={}, top_k=5)
 
-    with pytest.raises(ValueError, match="3 and 10"):
-        predictor.recommend_new_user(
-            genres=["Action"],
-            ratings={movie_id: 5 for movie_id in range(11)},
-            top_k=5,
-        )
+    with pytest.raises(ValueError, match="at least 3"):
+        predictor.recommend_new_user(genres=["Action"], ratings={10: 5, 30: 4}, top_k=5)
 
     with pytest.raises(ValueError, match="available genre"):
         predictor.recommend_new_user(genres=[], ratings=rated, top_k=5)
 
     with pytest.raises(ValueError, match="selected genres"):
         predictor.recommend_new_user(genres=["Drama"], ratings={10: 5, 30: 4, 40: 5}, top_k=5)
+
+
+def test_model_predictor_new_user_supports_more_than_ten_ratings(tmp_path):
+    ratings_rows = ["user_id,movie_id,rating,title"]
+    for movie_id in range(1, 15):
+        user_id = ((movie_id - 1) % 5) + 1
+        rating = ((movie_id - 1) % 5) + 1
+        ratings_rows.append(f"{user_id},{movie_id},{rating},Movie {movie_id} (200{movie_id % 10})")
+
+    ratings_csv = tmp_path / "ratings_large.csv"
+    ratings_csv.write_text("\n".join(ratings_rows) + "\n", encoding="utf-8")
+    model_path = tmp_path / "model_large.joblib"
+    train_and_save(ratings_csv, model_path)
+
+    catalog_path = tmp_path / "catalog_large.csv"
+    with catalog_path.open("w", encoding="utf-8", newline="") as handle:
+        writer = csv.writer(handle)
+        writer.writerow(["movie_id", "title", "genres", "release_year"])
+        for movie_id in range(1, 15):
+            genres = "Action" if movie_id <= 13 else "Comedy"
+            writer.writerow(
+                [str(movie_id), f"Movie {movie_id} (200{movie_id % 10})", genres, "2000"]
+            )
+
+    predictor = ModelPredictor(model_path=model_path, catalog_path=catalog_path)
+
+    eleven_ratings = {movie_id: ((movie_id - 1) % 5) + 1 for movie_id in range(1, 12)}
+    recs = predictor.recommend_new_user(genres=["Action"], ratings=eleven_ratings, top_k=5)
+    assert recs
+    assert all(rec["movie_id"] not in eleven_ratings for rec in recs)
+    assert all("Action" in rec["genres"] for rec in recs)
+
+    all_action_rated = {movie_id: 4 for movie_id in range(1, 14)}
+    assert predictor.recommend_new_user(genres=["Action"], ratings=all_action_rated, top_k=5) == []
 
 
 def test_model_predictor_without_catalog_still_serves_user_predictions(tmp_path):

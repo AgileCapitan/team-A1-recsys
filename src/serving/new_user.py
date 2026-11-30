@@ -111,8 +111,8 @@ class NewUserRecommender:
         selected_genres = set(genres)
         if not selected_genres or selected_genres.difference(self.genres):
             raise ValueError("Choose at least one available genre.")
-        if not 3 <= len(ratings) <= 10:
-            raise ValueError("Rate between 3 and 10 different movies.")
+        if len(ratings) < 3:
+            raise ValueError("Rate at least 3 different movies.")
         if any(type(rating) is not int or not 1 <= rating <= 5 for rating in ratings.values()):
             raise ValueError("Each rating must be a whole number from 1 to 5.")
         if not 1 <= top_k <= 20:
