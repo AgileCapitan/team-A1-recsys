@@ -92,7 +92,9 @@ def test_card_keeps_title_and_persists_rating_for_every_poster_state(
     assert not at.exception
     assert any("Toy Action (1995)" in heading.value for heading in at.subheader)
     # Credits always has the logo; valid artwork adds a second image.
-    assert len(at.get("imgs")) == (2 if artwork == "matched" else 1)
+    # Streamlit 1.67 adds a typed image element; earlier versions expose raw imgs.
+    images = at.get("image") or at.get("imgs")
+    assert len(images) == (2 if artwork == "matched" else 1)
     assert any("not endorsed or certified by TMDB" in text.value for text in at.markdown)
     next(button for button in at.button if button.label == "Rate this movie").click().run()
     at.selectbox[0].select(5).run()
