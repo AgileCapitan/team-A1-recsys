@@ -1,23 +1,43 @@
 from __future__ import annotations
 
 import os
+import sqlite3
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Any
 
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Response, status
 from fastapi import Path as FastPath
 from fastapi.responses import FileResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from api.auth_db import (
+    InvalidCredentialsError,
+    RatingNotFoundError,
+    UserAlreadyExistsError,
+    UserStore,
+    resolve_database_path,
+)
 from api.schemas import (
+    AuthLoginRequest,
+    AuthRegisterRequest,
+    AuthResponse,
     CatalogGenresResponse,
     CatalogMovie,
     CatalogOptionsResponse,
+    GenresResponse,
+    GenresUpdateRequest,
     HealthResponse,
     MovieRecommendation,
     NewUserRecommendationRequest,
     NewUserRecommendationResponse,
+    RatingCreateRequest,
+    RatingsListResponse,
+    RatingUpdateRequest,
     RecommendationRequest,
     RecommendationResponse,
+    SavedRating,
+    UserProfileResponse,
 )
 from src.serving.posters import load_poster_urls
 from src.serving.predictor import BasePredictor, ModelPredictor, create_predictor
@@ -25,6 +45,8 @@ from src.serving.predictor import BasePredictor, ModelPredictor, create_predicto
 DEFAULT_POSTERS_DIR = "artifacts/posters"
 
 _default_predictor: BasePredictor | None = None
+_default_user_store: UserStore | None = None
+_bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def _parse_bool_env(name: str, default: bool) -> bool:
@@ -81,19 +103,98 @@ def _require_catalog_predictor(predictor: BasePredictor) -> ModelPredictor:
     return predictor
 
 
+def _resolve_movie_title(
+    movie_id: int,
+    provided_title: str | None,
+    predictor: BasePredictor,
+) -> str:
+    if provided_title and provided_title.strip():
+        return provided_title.strip()
+    titles = getattr(predictor, "titles", None)
+    if isinstance(titles, dict) and movie_id in titles:
+        return str(titles[movie_id])
+    return f"Movie {movie_id}"
+
+
+def _db_unavailable(exc: Exception) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="The account database is unavailable.",
+    )
+
+
+def get_user_store() -> UserStore:
+    """Dependency injection provider for the SQLite user and ratings store."""
+    global _default_user_store
+    target_path = resolve_database_path()
+    if _default_user_store is None or _default_user_store.db_path != target_path:
+        try:
+            _default_user_store = UserStore(target_path)
+        except (OSError, sqlite3.Error) as exc:
+            raise _db_unavailable(exc) from exc
+    return _default_user_store
+
+
+def get_optional_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    store: UserStore = Depends(get_user_store),
+) -> dict[str, Any] | None:
+    if credentials is None:
+        return None
+    try:
+        user = store.authenticate_token(credentials.credentials)
+    except (OSError, sqlite3.Error) as exc:
+        raise _db_unavailable(exc) from exc
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired authentication token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
+def get_current_user(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    store: UserStore = Depends(get_user_store),
+) -> dict[str, Any]:
+    if credentials is None or credentials.scheme.lower() != "bearer":
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Authentication required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    try:
+        user = store.authenticate_token(credentials.credentials)
+    except (OSError, sqlite3.Error) as exc:
+        raise _db_unavailable(exc) from exc
+    if user is None:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or expired authentication token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    return user
+
+
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global _default_predictor
+    global _default_predictor, _default_user_store
     _default_predictor = _build_predictor_from_env()
     app.state.predictor = _default_predictor
+    if os.getenv("USER_DB_PATH"):
+        _default_user_store = UserStore(resolve_database_path())
+        _default_user_store.ensure_schema()
+        app.state.user_store = _default_user_store
     yield
     _default_predictor = None
+    _default_user_store = None
 
 
 app = FastAPI(
     title="Movie Recommender API",
-    description="API serving movie recommendations for users (US6.2).",
-    version="0.2.0",
+    description="API serving movie recommendations, user auth, and ratings (US6.2, US7.3).",
+    version="0.3.0",
     docs_url="/docs",
     redoc_url="/redoc",
     openapi_url="/openapi.json",
@@ -128,6 +229,201 @@ def health_check(predictor: BasePredictor = Depends(get_predictor)):
 
 
 @app.post(
+    "/auth/register",
+    response_model=AuthResponse,
+    tags=["Auth"],
+    summary="Create a new user account",
+    status_code=status.HTTP_201_CREATED,
+)
+def auth_register(
+    request: AuthRegisterRequest,
+    store: UserStore = Depends(get_user_store),
+):
+    try:
+        token, profile = store.register_user(request.username, request.password)
+    except UserAlreadyExistsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise _db_unavailable(exc) from exc
+
+    return AuthResponse(access_token=token, user=UserProfileResponse(**profile))
+
+
+@app.post(
+    "/auth/login",
+    response_model=AuthResponse,
+    tags=["Auth"],
+    summary="Authenticate an existing user",
+    status_code=status.HTTP_200_OK,
+)
+def auth_login(
+    request: AuthLoginRequest,
+    store: UserStore = Depends(get_user_store),
+):
+    try:
+        token, profile = store.login_user(request.username, request.password)
+    except InvalidCredentialsError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail=str(exc),
+        ) from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise _db_unavailable(exc) from exc
+
+    return AuthResponse(access_token=token, user=UserProfileResponse(**profile))
+
+
+@app.post(
+    "/auth/logout",
+    tags=["Auth"],
+    summary="Revoke the active authentication token",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def auth_logout(
+    credentials: HTTPAuthorizationCredentials | None = Depends(_bearer_scheme),
+    _current_user: dict[str, Any] = Depends(get_current_user),
+    store: UserStore = Depends(get_user_store),
+):
+    if credentials is not None:
+        try:
+            store.revoke_token(credentials.credentials)
+        except (OSError, sqlite3.Error) as exc:
+            raise _db_unavailable(exc) from exc
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@app.get(
+    "/auth/me",
+    response_model=UserProfileResponse,
+    tags=["Auth"],
+    summary="Get the authenticated user's profile, genres, and ratings",
+)
+def auth_me(current_user: dict[str, Any] = Depends(get_current_user)):
+    return UserProfileResponse(**current_user)
+
+
+@app.put(
+    "/auth/me/genres",
+    response_model=GenresResponse,
+    tags=["Auth"],
+    summary="Update the authenticated user's preferred genres",
+)
+def update_my_genres(
+    request: GenresUpdateRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    store: UserStore = Depends(get_user_store),
+):
+    try:
+        genres = store.update_genres(current_user["id"], request.genres)
+    except (OSError, sqlite3.Error) as exc:
+        raise _db_unavailable(exc) from exc
+    return GenresResponse(genres=genres)
+
+
+@app.get(
+    "/ratings/me",
+    response_model=RatingsListResponse,
+    tags=["Ratings"],
+    summary="List all movies rated by the authenticated user",
+)
+def get_my_ratings(current_user: dict[str, Any] = Depends(get_current_user)):
+    return RatingsListResponse(ratings=[SavedRating(**item) for item in current_user["ratings"]])
+
+
+@app.post(
+    "/ratings",
+    response_model=SavedRating,
+    tags=["Ratings"],
+    summary="Save a movie rating for the authenticated user",
+    status_code=status.HTTP_201_CREATED,
+)
+def create_rating(
+    request: RatingCreateRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    store: UserStore = Depends(get_user_store),
+    predictor: BasePredictor = Depends(get_predictor),
+):
+    title = _resolve_movie_title(request.movie_id, request.title, predictor)
+    try:
+        saved = store.save_rating(
+            user_id=current_user["id"],
+            movie_id=request.movie_id,
+            rating=request.rating,
+            title=title,
+            predicted_rating=request.predicted_rating,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise _db_unavailable(exc) from exc
+    return SavedRating(**saved)
+
+
+@app.put(
+    "/ratings/{movie_id}",
+    response_model=SavedRating,
+    tags=["Ratings"],
+    summary="Update an existing movie rating for the authenticated user",
+)
+def update_rating(
+    request: RatingUpdateRequest,
+    movie_id: int = FastPath(..., gt=0, description="Movie ID to update"),
+    current_user: dict[str, Any] = Depends(get_current_user),
+    store: UserStore = Depends(get_user_store),
+):
+    try:
+        updated = store.update_rating(
+            user_id=current_user["id"],
+            movie_id=movie_id,
+            rating=request.rating,
+            title=request.title,
+            predicted_rating=request.predicted_rating,
+        )
+    except RatingNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise _db_unavailable(exc) from exc
+    return SavedRating(**updated)
+
+
+@app.delete(
+    "/ratings/{movie_id}",
+    response_model=RatingsListResponse,
+    tags=["Ratings"],
+    summary="Delete a saved movie rating for the authenticated user",
+)
+def delete_rating(
+    movie_id: int = FastPath(..., gt=0, description="Movie ID to delete"),
+    current_user: dict[str, Any] = Depends(get_current_user),
+    store: UserStore = Depends(get_user_store),
+):
+    try:
+        remaining = store.delete_rating(current_user["id"], movie_id)
+    except (OSError, sqlite3.Error) as exc:
+        raise _db_unavailable(exc) from exc
+    return RatingsListResponse(ratings=[SavedRating(**item) for item in remaining])
+
+
+@app.post(
     "/recommend",
     response_model=RecommendationResponse,
     tags=["Recommendations"],
@@ -138,24 +434,32 @@ def health_check(predictor: BasePredictor = Depends(get_predictor)):
 def recommend(
     request: RecommendationRequest,
     predictor: BasePredictor = Depends(get_predictor),
+    current_user: dict[str, Any] | None = Depends(get_optional_current_user),
 ):
+    watched_ids = (
+        {int(item["movie_id"]) for item in current_user["ratings"]}
+        if current_user is not None
+        else set()
+    )
+    fetch_k = request.top_k + len(watched_ids) if watched_ids else request.top_k
+
     try:
         if request.genres:
             try:
                 recommendations_raw = predictor.predict(
                     user_id=request.user_id,
-                    top_k=request.top_k,
+                    top_k=fetch_k,
                     genres=request.genres,
                 )
             except TypeError:
                 recommendations_raw = predictor.predict(
                     user_id=request.user_id,
-                    top_k=request.top_k,
+                    top_k=fetch_k,
                 )
         else:
             recommendations_raw = predictor.predict(
                 user_id=request.user_id,
-                top_k=request.top_k,
+                top_k=fetch_k,
             )
     except ValueError as exc:
         raise HTTPException(
@@ -168,12 +472,60 @@ def recommend(
             detail=str(exc),
         ) from exc
 
+    if watched_ids:
+        recommendations_raw = [
+            rec for rec in recommendations_raw if int(rec["movie_id"]) not in watched_ids
+        ][: request.top_k]
+
     recommendations = [_to_movie_recommendation(rec) for rec in recommendations_raw]
     return RecommendationResponse(
         user_id=request.user_id,
         recommendations=recommendations,
         model_version=getattr(predictor, "model_version", "fallback"),
         using_fallback=bool(getattr(predictor, "using_fallback", False)),
+    )
+
+
+@app.get(
+    "/recommend/me",
+    response_model=NewUserRecommendationResponse,
+    tags=["Recommendations"],
+    summary="Get personalized recommendations for the authenticated user",
+    description=(
+        "Computes recommendations from the authenticated user's persisted genres and ratings "
+        "in the database, automatically excluding all already-rated movies."
+    ),
+    status_code=status.HTTP_200_OK,
+)
+def recommend_for_me(
+    top_k: int = Query(5, ge=1, le=20, description="Number of recommendations to return (1-20)"),
+    genres: list[str] | None = Query(
+        default=None,
+        description="Optional genre override; defaults to the user's saved genres.",
+    ),
+    current_user: dict[str, Any] = Depends(get_current_user),
+    predictor: BasePredictor = Depends(get_predictor),
+):
+    model_predictor = _require_catalog_predictor(predictor)
+    selected_genres = list(genres) if genres else list(current_user["genres"])
+    saved_ratings = {int(item["movie_id"]): int(item["rating"]) for item in current_user["ratings"]}
+
+    try:
+        recommendations_raw = model_predictor.recommend_new_user(
+            genres=selected_genres,
+            ratings=saved_ratings,
+            top_k=top_k,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+    return NewUserRecommendationResponse(
+        recommendations=[_to_movie_recommendation(rec) for rec in recommendations_raw],
+        model_version=model_predictor.model_version,
+        using_fallback=False,
     )
 
 
@@ -192,9 +544,10 @@ def recommend_get(
     top_k: int = Query(10, ge=1, le=100, description="Number of recommendations to return (1-100)"),
     genres: list[str] | None = Query(default=None, description="Optional genre filter"),
     predictor: BasePredictor = Depends(get_predictor),
+    current_user: dict[str, Any] | None = Depends(get_optional_current_user),
 ):
     request = RecommendationRequest(user_id=user_id, top_k=top_k, genres=genres)
-    return recommend(request=request, predictor=predictor)
+    return recommend(request=request, predictor=predictor, current_user=current_user)
 
 
 @app.get(

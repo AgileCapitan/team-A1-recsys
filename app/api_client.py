@@ -49,10 +49,12 @@ class RecommenderAPIClient:
         base_url: str,
         timeout: float = 10.0,
         session: requests.Session | None = None,
+        token: str | None = None,
     ) -> None:
         self.base_url = base_url.rstrip("/")
         self.timeout = timeout
         self.session = session or requests.Session()
+        self.token = token
 
     def _request(
         self,
@@ -61,16 +63,21 @@ class RecommenderAPIClient:
         *,
         json: dict[str, Any] | None = None,
         params: dict[str, Any] | list[tuple[str, Any]] | None = None,
+        require_auth: bool = False,
     ) -> requests.Response:
         url = f"{self.base_url}{path}"
+        request_kwargs: dict[str, Any] = {
+            "json": json,
+            "params": params,
+            "timeout": self.timeout,
+        }
+        if self.token:
+            request_kwargs["headers"] = {"Authorization": f"Bearer {self.token}"}
+        elif require_auth:
+            raise APIError("Authentication required.", status_code=401)
+
         try:
-            response = self.session.request(
-                method,
-                url,
-                json=json,
-                params=params,
-                timeout=self.timeout,
-            )
+            response = self.session.request(method, url, **request_kwargs)
         except requests.exceptions.Timeout as exc:
             raise APIError(f"Request to {url} timed out after {self.timeout}s.") from exc
         except requests.exceptions.ConnectionError as exc:
@@ -88,6 +95,77 @@ class RecommenderAPIClient:
     def get_health(self) -> dict[str, Any]:
         return self._request("GET", "/health").json()
 
+    def register(self, username: str, password: str) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/auth/register",
+            json={"username": username, "password": password},
+        ).json()
+
+    def login(self, username: str, password: str) -> dict[str, Any]:
+        return self._request(
+            "POST",
+            "/auth/login",
+            json={"username": username, "password": password},
+        ).json()
+
+    def logout(self) -> None:
+        self._request("POST", "/auth/logout", require_auth=True)
+
+    def get_me(self) -> dict[str, Any]:
+        return self._request("GET", "/auth/me", require_auth=True).json()
+
+    def update_genres(self, genres: list[str]) -> dict[str, Any]:
+        return self._request(
+            "PUT",
+            "/auth/me/genres",
+            json={"genres": list(genres)},
+            require_auth=True,
+        ).json()
+
+    def get_my_ratings(self) -> dict[str, Any]:
+        return self._request("GET", "/ratings/me", require_auth=True).json()
+
+    def save_rating(
+        self,
+        movie_id: int,
+        rating: int,
+        title: str | None = None,
+        predicted_rating: float | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"movie_id": int(movie_id), "rating": int(rating)}
+        if title is not None:
+            payload["title"] = title
+        if predicted_rating is not None:
+            payload["predicted_rating"] = float(predicted_rating)
+        return self._request("POST", "/ratings", json=payload, require_auth=True).json()
+
+    def update_rating(
+        self,
+        movie_id: int,
+        rating: int,
+        title: str | None = None,
+        predicted_rating: float | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"rating": int(rating)}
+        if title is not None:
+            payload["title"] = title
+        if predicted_rating is not None:
+            payload["predicted_rating"] = float(predicted_rating)
+        return self._request(
+            "PUT",
+            f"/ratings/{int(movie_id)}",
+            json=payload,
+            require_auth=True,
+        ).json()
+
+    def delete_rating(self, movie_id: int) -> dict[str, Any]:
+        return self._request(
+            "DELETE",
+            f"/ratings/{int(movie_id)}",
+            require_auth=True,
+        ).json()
+
     def recommend_for_user(
         self,
         user_id: int,
@@ -98,6 +176,21 @@ class RecommenderAPIClient:
         if genres:
             payload["genres"] = list(genres)
         return self._request("POST", "/recommend", json=payload).json()
+
+    def recommend_for_me(
+        self,
+        top_k: int = 5,
+        genres: list[str] | None = None,
+    ) -> dict[str, Any]:
+        params: list[tuple[str, Any]] = [("top_k", int(top_k))]
+        if genres:
+            params.extend(("genres", genre) for genre in genres)
+        return self._request(
+            "GET",
+            "/recommend/me",
+            params=params,
+            require_auth=True,
+        ).json()
 
     def get_genres(self) -> dict[str, Any]:
         return self._request("GET", "/catalog/genres").json()

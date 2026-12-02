@@ -1,104 +1,116 @@
 from __future__ import annotations
 
-import hashlib
-import hmac
-import json
 import os
-import secrets
-import sqlite3
-from contextlib import contextmanager
-from pathlib import Path
+from typing import Any
 
 import streamlit as st
+
+try:
+    from app.api_client import APIError, RecommenderAPIClient
+except ModuleNotFoundError:  # When launched directly from app/
+    from api_client import APIError, RecommenderAPIClient
 
 RATINGS_KEY = "onboarding_saved_ratings"
 GENRES_KEY = "onboarding_genres"
 AUTH_KEY = "auth_username"
-
-ROOT = Path(__file__).resolve().parents[1]
-DATABASE_PATH = Path(
-    os.getenv("ONBOARDING_DB_PATH", str(ROOT / "artifacts" / "onboarding.sqlite3"))
-)
+AUTH_TOKEN_KEY = "auth_token"
 
 
-@contextmanager
-def open_database():
-    DATABASE_PATH.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(DATABASE_PATH)
-    connection.row_factory = sqlite3.Row
-    try:
-        with connection:
-            connection.execute(
-                """
-                CREATE TABLE IF NOT EXISTS users (
-                    username TEXT PRIMARY KEY,
-                    salt BLOB NOT NULL,
-                    password_hash BLOB NOT NULL,
-                    genres_json TEXT NOT NULL DEFAULT '[]',
-                    ratings_json TEXT NOT NULL DEFAULT '{}'
-                )
-                """
-            )
-            yield connection
-    finally:
-        connection.close()
+def get_backend_url() -> str:
+    return os.getenv("API_URL", "http://localhost:8000")
 
 
-def password_hash(password: str, salt: bytes) -> bytes:
-    return hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt, 600_000)
+def get_api_client(
+    *,
+    base_url: str | None = None,
+    token: str | None = None,
+) -> RecommenderAPIClient:
+    resolved_url = base_url or get_backend_url()
+    resolved_token = token if token is not None else st.session_state.get(AUTH_TOKEN_KEY)
+    return RecommenderAPIClient(resolved_url, token=resolved_token)
 
 
-def create_account(username: str, password: str) -> None:
-    salt = secrets.token_bytes(16)
-    digest = password_hash(password, salt)
-    with open_database() as connection:
-        connection.execute(
-            "INSERT INTO users (username, salt, password_hash) VALUES (?, ?, ?)",
-            (username, salt, digest),
-        )
-
-
-def authenticate(username: str, password: str) -> sqlite3.Row | None:
-    with open_database() as connection:
-        record = connection.execute(
-            "SELECT * FROM users WHERE username = ?", (username,)
-        ).fetchone()
-
-    if record is None:
-        return None
-    if not hmac.compare_digest(password_hash(password, record["salt"]), record["password_hash"]):
-        return None
-    return record
-
-
-def save_profile(genres: list[str], ratings: dict[int, dict]) -> None:
-    with open_database() as connection:
-        connection.execute(
-            "UPDATE users SET genres_json = ?, ratings_json = ? WHERE username = ?",
-            (json.dumps(genres), json.dumps(ratings), st.session_state[AUTH_KEY]),
-        )
-
-
-def delete_rating(movie_id: int, username: str | None = None) -> dict[int, dict]:
-    """Delete a single saved rating for the active user and return the remaining ratings."""
-    active_user = username if username is not None else st.session_state[AUTH_KEY]
-    with open_database() as connection:
-        record = connection.execute(
-            "SELECT ratings_json FROM users WHERE username = ?",
-            (active_user,),
-        ).fetchone()
-        if record is None:
-            raise LookupError(f"User {active_user!r} not found.")
-
-        ratings = {
-            int(saved_id): entry for saved_id, entry in json.loads(record["ratings_json"]).items()
+def ratings_list_to_map(items: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    mapped: dict[int, dict[str, Any]] = {}
+    for item in items:
+        movie_id = int(item["movie_id"])
+        entry: dict[str, Any] = {
+            "title": str(item["title"]),
+            "rating": int(item["rating"]),
         }
-        ratings.pop(int(movie_id), None)
-        connection.execute(
-            "UPDATE users SET ratings_json = ? WHERE username = ?",
-            (json.dumps(ratings), active_user),
-        )
-    return ratings
+        if item.get("predicted_rating") is not None:
+            entry["predicted_rating"] = float(item["predicted_rating"])
+        mapped[movie_id] = entry
+    return mapped
+
+
+def save_genres(
+    genres: list[str],
+    *,
+    client: RecommenderAPIClient | None = None,
+) -> list[str]:
+    api = client or get_api_client()
+    response = api.update_genres(genres)
+    return list(response.get("genres", genres))
+
+
+def save_rating(
+    movie_id: int,
+    rating: int,
+    title: str,
+    *,
+    predicted_rating: float | None = None,
+    client: RecommenderAPIClient | None = None,
+) -> dict[str, Any]:
+    api = client or get_api_client()
+    saved = api.save_rating(
+        movie_id=movie_id,
+        rating=rating,
+        title=title,
+        predicted_rating=predicted_rating,
+    )
+    entry: dict[str, Any] = {
+        "title": str(saved["title"]),
+        "rating": int(saved["rating"]),
+    }
+    if saved.get("predicted_rating") is not None:
+        entry["predicted_rating"] = float(saved["predicted_rating"])
+    return entry
+
+
+def update_rating(
+    movie_id: int,
+    rating: int,
+    *,
+    title: str | None = None,
+    predicted_rating: float | None = None,
+    client: RecommenderAPIClient | None = None,
+) -> dict[str, Any]:
+    api = client or get_api_client()
+    updated = api.update_rating(
+        movie_id=movie_id,
+        rating=rating,
+        title=title,
+        predicted_rating=predicted_rating,
+    )
+    entry: dict[str, Any] = {
+        "title": str(updated["title"]),
+        "rating": int(updated["rating"]),
+    }
+    if updated.get("predicted_rating") is not None:
+        entry["predicted_rating"] = float(updated["predicted_rating"])
+    return entry
+
+
+def delete_rating(
+    movie_id: int,
+    *,
+    client: RecommenderAPIClient | None = None,
+) -> dict[int, dict[str, Any]]:
+    """Delete a single saved rating via FastAPI and return the remaining ratings map."""
+    api = client or get_api_client()
+    response = api.delete_rating(movie_id)
+    return ratings_list_to_map(response.get("ratings", []))
 
 
 def clear_onboarding_state() -> None:
@@ -107,27 +119,53 @@ def clear_onboarding_state() -> None:
             del st.session_state[key]
 
 
-def sign_in(username: str, genres: list[str], ratings: dict[int, dict]) -> None:
+def sign_in(
+    username: str,
+    token: str,
+    genres: list[str],
+    ratings: dict[int, dict[str, Any]],
+) -> None:
     clear_onboarding_state()
     st.session_state[AUTH_KEY] = username
-    st.session_state[GENRES_KEY] = genres
-    st.session_state[RATINGS_KEY] = ratings
+    st.session_state[AUTH_TOKEN_KEY] = token
+    st.session_state[GENRES_KEY] = list(genres)
+    st.session_state[RATINGS_KEY] = dict(ratings)
     st.rerun()
 
 
-def sign_out() -> None:
+def sign_out(client: RecommenderAPIClient | None = None, *, revoke: bool = True) -> None:
+    token = st.session_state.get(AUTH_TOKEN_KEY)
+    if revoke and token:
+        api = client or get_api_client(token=token)
+        try:
+            api.logout()
+        except APIError:
+            pass
     clear_onboarding_state()
     st.session_state.pop(AUTH_KEY, None)
+    st.session_state.pop(AUTH_TOKEN_KEY, None)
 
 
-def render_auth_gate() -> bool:
+def _apply_auth_response(response: dict[str, Any]) -> None:
+    user = response["user"]
+    sign_in(
+        user["username"],
+        response["access_token"],
+        user.get("genres", []),
+        ratings_list_to_map(user.get("ratings", [])),
+    )
+
+
+def render_auth_gate(client: RecommenderAPIClient | None = None) -> bool:
     username = st.session_state.get(AUTH_KEY)
-    if username:
+    token = st.session_state.get(AUTH_TOKEN_KEY)
+    if username and token:
         with st.sidebar:
             st.write(f"Signed in as {username}")
             st.button("Log out", on_click=sign_out)
         return True
 
+    api = client or get_api_client(token="")
     st.title("Movie Recommender")
     login_tab, register_tab = st.tabs(["Log in", "Create account"])
 
@@ -138,22 +176,18 @@ def render_auth_gate() -> bool:
             submitted = st.form_submit_button("Log in")
 
         if submitted:
-            try:
-                record = authenticate(login_name.strip().casefold(), login_password)
-            except (OSError, sqlite3.Error):
-                st.error("The account database is unavailable.")
+            if not login_name.strip() or not login_password:
+                st.error("Invalid username or password.")
             else:
-                if record is None:
-                    st.error("Invalid username or password.")
+                try:
+                    response = api.login(login_name.strip().casefold(), login_password)
+                except APIError as error:
+                    if error.status_code == 401:
+                        st.error("Invalid username or password.")
+                    else:
+                        st.error("The authentication service is unavailable.")
                 else:
-                    sign_in(
-                        record["username"],
-                        json.loads(record["genres_json"]),
-                        {
-                            int(movie_id): entry
-                            for movie_id, entry in json.loads(record["ratings_json"]).items()
-                        },
-                    )
+                    _apply_auth_response(response)
 
     with register_tab:
         with st.form("auth_register"):
@@ -163,8 +197,8 @@ def render_auth_gate() -> bool:
             submitted = st.form_submit_button("Create account")
 
         if submitted:
-            username = register_name.strip().casefold()
-            if not 2 <= len(username) <= 64:
+            normalized = register_name.strip().casefold()
+            if not 2 <= len(normalized) <= 64:
                 st.warning("Use a username between 2 and 64 characters.")
             elif len(register_password) < 12:
                 st.warning("Use a password with at least 12 characters.")
@@ -172,12 +206,15 @@ def render_auth_gate() -> bool:
                 st.warning("The passwords do not match.")
             else:
                 try:
-                    create_account(username, register_password)
-                except sqlite3.IntegrityError:
-                    st.error("That username is already in use.")
-                except (OSError, sqlite3.Error):
-                    st.error("The account database is unavailable.")
+                    response = api.register(normalized, register_password)
+                except APIError as error:
+                    if error.status_code == 409:
+                        st.error("That username is already in use.")
+                    elif error.status_code == 422:
+                        st.warning(error.detail)
+                    else:
+                        st.error("The authentication service is unavailable.")
                 else:
-                    sign_in(username, [], {})
+                    _apply_auth_response(response)
 
     return False
