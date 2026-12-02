@@ -24,8 +24,10 @@ services:
       - POSTERS_DIR=${POSTERS_DIR:-/app/artifacts/posters}
       - POSTER_MAPPING_PATH=${POSTER_MAPPING_PATH:-/app/artifacts/movie-posters.json}
       - ALLOW_FALLBACK_PREDICTOR=${ALLOW_FALLBACK_PREDICTOR:-true}
+      - USER_DB_PATH=${USER_DB_PATH:-/app/user-data/onboarding.sqlite3}
     volumes:
       - "${ARTIFACTS_DIR:-./artifacts}:/app/artifacts:ro"
+      - onboarding-data:/app/user-data
     healthcheck:
       test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
       interval: 10s
@@ -48,9 +50,6 @@ services:
       - API_URL=http://backend:8000
       - PORT=8501
       - PYTHONUNBUFFERED=1
-      - ONBOARDING_DB_PATH=/app/user-data/onboarding.sqlite3
-    volumes:
-      - onboarding-data:/app/user-data
     depends_on:
       backend:
         condition: service_healthy

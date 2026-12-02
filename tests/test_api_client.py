@@ -6,7 +6,8 @@ import pytest
 import requests
 from fastapi.testclient import TestClient
 
-from api.main import app, get_predictor
+from api.auth_db import UserStore
+from api.main import app, get_predictor, get_user_store
 from app.api_client import APIError, RecommenderAPIClient
 from src.models.batch_recommend import train_and_save
 from src.serving.predictor import ModelPredictor
@@ -18,9 +19,15 @@ class _FastAPISessionAdapter:
     def __init__(self, test_client: TestClient) -> None:
         self._client = test_client
 
-    def request(self, method: str, url: str, json=None, params=None, timeout=None):
+    def request(self, method: str, url: str, json=None, params=None, headers=None, timeout=None):
         path = url.split("://", 1)[-1].split("/", 1)[-1]
-        return self._client.request(method, f"/{path}", json=json, params=params)
+        return self._client.request(
+            method,
+            f"/{path}",
+            json=json,
+            params=params,
+            headers=headers,
+        )
 
 
 def _build_fixture_predictor(tmp_path: Path) -> ModelPredictor:
@@ -163,5 +170,45 @@ def test_poster_urls_for_both_recommendation_flows_and_rating_options(tmp_path, 
             assert movies[10]["poster_url"].endswith("fixture10.jpg")
             assert movies[10]["has_poster"] is True
         assert all(movie["movie_id"] not in {30, 40, 50} for movie in new_user["recommendations"])
+    finally:
+        app.dependency_overrides.clear()
+
+
+def test_api_client_auth_and_ratings_lifecycle_with_fastapi(tmp_path):
+    predictor = _build_fixture_predictor(tmp_path)
+    store = UserStore(tmp_path / "users.sqlite3")
+    app.dependency_overrides[get_predictor] = lambda: predictor
+    app.dependency_overrides[get_user_store] = lambda: store
+    try:
+        test_client = TestClient(app)
+        adapter = _FastAPISessionAdapter(test_client)
+        anon_client = RecommenderAPIClient("http://backend:8000", session=adapter)
+
+        auth = anon_client.register("alice", "alice-secret-password")
+        token = auth["access_token"]
+        assert auth["user"]["username"] == "alice"
+
+        client = RecommenderAPIClient("http://backend:8000", session=adapter, token=token)
+        assert client.update_genres(["Action", "Comedy"])["genres"] == ["Action", "Comedy"]
+
+        client.save_rating(10, 5, title="Toy Action (1995)")
+        client.save_rating(30, 4, title="Space Quest (2001)", predicted_rating=4.3)
+        client.save_rating(40, 3, title="Action Hero (1999)")
+
+        updated = client.update_rating(30, 5)
+        assert updated["rating"] == 5
+        assert updated["predicted_rating"] == 4.3
+
+        recs = client.recommend_for_me(top_k=3)
+        assert recs["recommendations"]
+        assert all(rec["movie_id"] not in {10, 30, 40} for rec in recs["recommendations"])
+
+        remaining = client.delete_rating(40)["ratings"]
+        assert {item["movie_id"] for item in remaining} == {10, 30}
+
+        client.logout()
+        with pytest.raises(APIError) as exc_info:
+            client.get_me()
+        assert exc_info.value.status_code == 401
     finally:
         app.dependency_overrides.clear()

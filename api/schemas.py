@@ -102,3 +102,80 @@ class NewUserRecommendationResponse(BaseModel):
     )
     model_version: str = Field(..., description="Identifier/version of the serving model.")
     using_fallback: bool = Field(default=False)
+
+
+class AuthRegisterRequest(BaseModel):
+    username: str = Field(
+        ...,
+        min_length=2,
+        max_length=64,
+        description="Desired username (2-64 characters).",
+    )
+    password: str = Field(
+        ...,
+        min_length=12,
+        description="Account password (at least 12 characters).",
+    )
+
+
+class AuthLoginRequest(BaseModel):
+    username: str = Field(..., min_length=1, description="Account username.")
+    password: str = Field(..., min_length=1, description="Account password.")
+
+
+class SavedRating(BaseModel):
+    movie_id: int = Field(..., gt=0, description="Unique identifier of the rated movie.")
+    title: str = Field(..., description="Title of the rated movie.")
+    rating: int = Field(..., ge=1, le=5, description="User rating from 1 to 5.")
+    predicted_rating: float | None = Field(
+        default=None,
+        description="Model prediction shown before the user rated the movie, if available.",
+    )
+    updated_at: str = Field(..., description="UTC ISO-8601 timestamp of the last rating update.")
+
+
+class UserProfileResponse(BaseModel):
+    id: int = Field(..., gt=0, description="Internal unique user ID.")
+    username: str = Field(..., description="Normalized account username.")
+    genres: list[str] = Field(default_factory=list, description="Saved favorite genres.")
+    ratings: list[SavedRating] = Field(default_factory=list, description="User's saved ratings.")
+
+
+class AuthResponse(BaseModel):
+    access_token: str = Field(..., description="Bearer access token for authenticated requests.")
+    token_type: str = Field(default="bearer", description="Authentication token scheme.")
+    user: UserProfileResponse = Field(..., description="Authenticated user profile.")
+
+
+class GenresUpdateRequest(BaseModel):
+    genres: list[str] = Field(default_factory=list, description="Selected favorite genres.")
+
+
+class GenresResponse(BaseModel):
+    genres: list[str] = Field(default_factory=list, description="Saved favorite genres.")
+
+
+class RatingCreateRequest(BaseModel):
+    movie_id: int = Field(..., gt=0, description="Movie ID to rate.")
+    rating: int = Field(..., ge=1, le=5, description="Integer rating from 1 to 5.")
+    title: str | None = Field(default=None, description="Optional movie title.")
+    predicted_rating: float | None = Field(
+        default=None,
+        description="Optional predicted score shown before rating.",
+    )
+
+
+class RatingUpdateRequest(BaseModel):
+    rating: int = Field(..., ge=1, le=5, description="Updated integer rating from 1 to 5.")
+    title: str | None = Field(default=None, description="Optional updated movie title.")
+    predicted_rating: float | None = Field(
+        default=None,
+        description="Optional predicted score associated with the rating.",
+    )
+
+
+class RatingsListResponse(BaseModel):
+    ratings: list[SavedRating] = Field(
+        default_factory=list,
+        description="All movies rated by the authenticated user.",
+    )

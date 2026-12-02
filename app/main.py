@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import sqlite3
 from pathlib import Path
 from typing import Any
 
@@ -10,20 +9,30 @@ import streamlit as st
 try:
     from app.api_client import APIError, RecommenderAPIClient
     from app.onboarding_auth import (
+        AUTH_TOKEN_KEY,
         GENRES_KEY,
         RATINGS_KEY,
         delete_rating,
+        get_api_client,
         render_auth_gate,
-        save_profile,
+        save_genres,
+        save_rating,
+        sign_out,
+        update_rating,
     )
 except ModuleNotFoundError:  # When launched directly from app/
     from api_client import APIError, RecommenderAPIClient
     from onboarding_auth import (
+        AUTH_TOKEN_KEY,
         GENRES_KEY,
         RATINGS_KEY,
         delete_rating,
+        get_api_client,
         render_auth_gate,
-        save_profile,
+        save_genres,
+        save_rating,
+        sign_out,
+        update_rating,
     )
 
 BACKEND_URL = os.getenv("API_URL", "http://localhost:8000")
@@ -88,27 +97,92 @@ def go_to(page: str) -> None:
     st.session_state[PAGE_KEY] = page
 
 
-def persist_profile(
+def _handle_api_error(error: APIError, fallback_message: str) -> None:
+    if error.status_code == 401:
+        sign_out()
+        st.error("Your session expired. Please log in again.")
+        return
+    st.error(fallback_message)
+
+
+def persist_genres(
     genres: list[str],
-    ratings: dict[int, dict[str, Any]],
+    *,
+    client: RecommenderAPIClient | None = None,
 ) -> bool:
     try:
-        save_profile(genres, ratings)
-    except (OSError, sqlite3.Error):
-        st.error("Your changes couldn’t be saved. Please try again.")
+        saved = save_genres(genres, client=client)
+    except APIError as error:
+        _handle_api_error(error, "Your changes couldn’t be saved. Please try again.")
         return False
 
-    st.session_state[GENRES_KEY] = list(genres)
-    st.session_state[RATINGS_KEY] = ratings
+    st.session_state[GENRES_KEY] = saved
     return True
 
 
-def delete_saved_rating(movie_id: int) -> bool:
-    """Persist removal of a single rated movie and update session state."""
+def persist_new_ratings(
+    new_ratings: dict[int, dict[str, Any]],
+    *,
+    client: RecommenderAPIClient | None = None,
+) -> bool:
+    current = dict(st.session_state.get(RATINGS_KEY, {}))
+    for movie_id, entry in new_ratings.items():
+        try:
+            saved = save_rating(
+                movie_id,
+                int(entry["rating"]),
+                str(entry["title"]),
+                predicted_rating=entry.get("predicted_rating"),
+                client=client,
+            )
+        except APIError as error:
+            _handle_api_error(error, "Your changes couldn’t be saved. Please try again.")
+            st.session_state[RATINGS_KEY] = current
+            return False
+        current[int(movie_id)] = saved
+
+    st.session_state[RATINGS_KEY] = current
+    return True
+
+
+def persist_rating_updates(
+    updated_ratings: dict[int, dict[str, Any]],
+    *,
+    client: RecommenderAPIClient | None = None,
+) -> bool:
+    current = dict(st.session_state.get(RATINGS_KEY, {}))
+    for movie_id, entry in updated_ratings.items():
+        existing = current.get(int(movie_id))
+        if existing is not None and int(existing["rating"]) == int(entry["rating"]):
+            continue
+        try:
+            saved = update_rating(
+                int(movie_id),
+                int(entry["rating"]),
+                title=str(entry["title"]),
+                predicted_rating=entry.get("predicted_rating"),
+                client=client,
+            )
+        except APIError as error:
+            _handle_api_error(error, "Your changes couldn’t be saved. Please try again.")
+            st.session_state[RATINGS_KEY] = current
+            return False
+        current[int(movie_id)] = saved
+
+    st.session_state[RATINGS_KEY] = current
+    return True
+
+
+def delete_saved_rating(
+    movie_id: int,
+    *,
+    client: RecommenderAPIClient | None = None,
+) -> bool:
+    """Persist removal of a single rated movie via FastAPI and update session state."""
     try:
-        remaining = delete_rating(movie_id)
-    except (OSError, sqlite3.Error, LookupError):
-        st.error("Your changes couldn’t be saved. Please try again.")
+        remaining = delete_rating(movie_id, client=client)
+    except APIError as error:
+        _handle_api_error(error, "Your changes couldn’t be saved. Please try again.")
         return False
 
     st.session_state[RATINGS_KEY] = remaining
@@ -119,8 +193,7 @@ def delete_saved_rating(movie_id: int) -> bool:
 
 def update_genres() -> None:
     selected = list(st.session_state[GENRE_INPUT_KEY])
-    ratings = st.session_state.get(RATINGS_KEY, {})
-    if persist_profile(selected, ratings):
+    if persist_genres(selected):
         st.session_state.pop(PENDING_RATING_KEY, None)
     else:
         st.session_state[GENRE_INPUT_KEY] = st.session_state.get(GENRES_KEY, [])
@@ -212,7 +285,9 @@ def render_onboarding(
                 if submitted:
                     if len(new_ratings) != len(chosen):
                         st.warning("Enter a rating for every selected movie.")
-                    elif persist_profile(selected, {**ratings, **new_ratings}):
+                    elif persist_genres(selected, client=client) and persist_new_ratings(
+                        new_ratings, client=client
+                    ):
                         st.session_state.pop(PENDING_RATING_KEY, None)
                         st.rerun()
 
@@ -259,6 +334,8 @@ def render_card_rating(
     movie: dict[str, Any],
     genres: list[str],
     ratings: dict[int, dict[str, Any]],
+    *,
+    client: RecommenderAPIClient | None = None,
 ) -> None:
     movie_id = int(movie["movie_id"])
     if movie_id in ratings:
@@ -299,7 +376,7 @@ def render_card_rating(
             "rating": rating,
             "predicted_rating": pending["predicted_rating"],
         }
-        if persist_profile(genres, {**ratings, movie_id: entry}):
+        if persist_new_ratings({movie_id: entry}, client=client):
             st.session_state.pop(PENDING_RATING_KEY, None)
             st.rerun()
 
@@ -320,7 +397,7 @@ def render_movie_card(
             if metadata:
                 st.caption(" · ".join(metadata))
             st.write(f"**Predicted rating:** {float(movie['score']):.2f}")
-            render_card_rating(movie, genres, ratings)
+            render_card_rating(movie, genres, ratings, client=client)
 
 
 def render_dashboard(
@@ -348,13 +425,16 @@ def render_dashboard(
     st.info("Predicted ratings are estimates based on the movies you’ve rated.")
 
     try:
-        response = client.recommend_new_user(
-            genres=genres,
-            ratings={movie_id: entry["rating"] for movie_id, entry in ratings.items()},
-            top_k=limit,
-        )
+        if client.token:
+            response = client.recommend_for_me(top_k=limit, genres=genres)
+        else:
+            response = client.recommend_new_user(
+                genres=genres,
+                ratings={movie_id: entry["rating"] for movie_id, entry in ratings.items()},
+                top_k=limit,
+            )
     except APIError as error:
-        st.error(error.detail)
+        _handle_api_error(error, error.detail)
         return
 
     movies = response.get("recommendations", [])
@@ -370,6 +450,8 @@ def render_dashboard(
 def render_my_ratings(
     genres: list[str],
     ratings: dict[int, dict[str, Any]],
+    *,
+    client: RecommenderAPIClient | None = None,
 ) -> None:
     st.title("My Ratings")
     st.write("Review, compare, update, or delete your saved movie ratings.")
@@ -405,7 +487,7 @@ def render_my_ratings(
             with action_col:
                 st.write("")
                 if st.button("Delete", key=f"onboarding_delete_rating:{movie_id}"):
-                    if delete_saved_rating(movie_id):
+                    if delete_saved_rating(movie_id, client=client):
                         st.rerun()
 
             updated[movie_id] = {**entry, "rating": rating}
@@ -416,7 +498,7 @@ def render_my_ratings(
             type="primary",
             key="onboarding_save_edits",
         ):
-            if persist_profile(genres, updated):
+            if persist_rating_updates(updated, client=client):
                 st.session_state.pop(PENDING_RATING_KEY, None)
                 st.session_state[NEXT_PAGE_KEY] = "Recommendations"
                 st.rerun()
@@ -427,7 +509,7 @@ def render_my_ratings(
             f"Rate {remaining_to_start} more {movie_label} in Onboarding to see recommendations."
         )
         if st.button("Save edits", type="primary", key="onboarding_save_edits"):
-            if persist_profile(genres, updated):
+            if persist_rating_updates(updated, client=client):
                 st.session_state.pop(PENDING_RATING_KEY, None)
                 st.rerun()
         st.button(
@@ -446,7 +528,7 @@ def main() -> None:
     if not render_auth_gate():
         return
 
-    client = RecommenderAPIClient(BACKEND_URL)
+    client = get_api_client(base_url=BACKEND_URL, token=st.session_state.get(AUTH_TOKEN_KEY))
     genres = st.session_state.get(GENRES_KEY, [])
     ratings = st.session_state.get(RATINGS_KEY, {})
 
@@ -464,7 +546,7 @@ def main() -> None:
     elif page == "Recommendations":
         render_dashboard(client, genres, ratings)
     else:
-        render_my_ratings(genres, ratings)
+        render_my_ratings(genres, ratings, client=client)
 
 
 if __name__ == "__main__":
