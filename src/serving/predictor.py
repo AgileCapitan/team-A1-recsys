@@ -9,7 +9,7 @@ from typing import Any
 import joblib
 
 from src.models.recommender import recommend
-from src.serving.new_user import NewUserRecommender
+from src.serving.new_user import NewUserRecommender, clamp_predicted_rating
 
 logger = logging.getLogger(__name__)
 
@@ -154,6 +154,7 @@ class ModelPredictor(BasePredictor):
         else:
             candidate_count = top_k
 
+        is_known_user = user_id in self.model.user_rows
         ranked = recommend(
             user_id=user_id,
             n=candidate_count,
@@ -170,7 +171,10 @@ class ModelPredictor(BasePredictor):
                 meta = self.new_user_recommender.catalog.get(mid)
                 if meta is None or selected_genres.isdisjoint(meta["genres"]):
                     continue
-            results.append(self._format_movie(mid, float(score)))
+            formatted_score = (
+                clamp_predicted_rating(float(score)) if is_known_user else float(score)
+            )
+            results.append(self._format_movie(mid, formatted_score))
             if len(results) >= top_k:
                 break
 

@@ -255,3 +255,52 @@ def test_build_movie_catalog_from_gzip_and_new_user_from_path(tmp_path):
     model_path, catalog_path = _write_fixture_artifacts(tmp_path)
     standalone = NewUserRecommender(model_path=model_path, catalog_path=catalog_path)
     assert standalone.model_version == "movielens-v1"
+
+
+def test_new_user_clamps_predicted_ratings_after_ranking(tmp_path):
+    model_path, catalog_path = _write_fixture_artifacts(tmp_path)
+    predictor = ModelPredictor(model_path=model_path, catalog_path=catalog_path)
+
+    # Zero out latent factors and set deterministic item biases so raw scores exceed [1, 5],
+    # with higher movie_id (50) having a strictly higher raw score than lower movie_id (30).
+    model = predictor.model
+    model.movies[:, 1:] = 0.0
+    movie_idx = {int(mid): idx for idx, mid in enumerate(model.movie_ids)}
+    model.movies[movie_idx[30], 0] = 2.0  # raw > 5.0
+    model.movies[movie_idx[50], 0] = 3.0  # raw > 5.0 and strictly > movie 30
+    model.movies[movie_idx[60], 0] = -6.0  # raw < 1.0
+
+    recs = predictor.recommend_new_user(
+        genres=["Action", "Comedy", "Drama"],
+        ratings={10: 5, 20: 5, 40: 5},
+        top_k=3,
+    )
+
+    assert [rec["movie_id"] for rec in recs] == [50, 30, 60]
+    assert [rec["score"] for rec in recs] == [5.0, 5.0, 1.0]
+
+
+def test_known_user_predict_clamps_mf_scores_and_preserves_unknown_popularity(tmp_path):
+    model_path, catalog_path = _write_fixture_artifacts(tmp_path)
+    predictor = ModelPredictor(model_path=model_path, catalog_path=catalog_path)
+
+    model = predictor.model
+    model.movies[:, 1:] = 0.0
+    movie_idx = {int(mid): idx for idx, mid in enumerate(model.movie_ids)}
+    model.movies[movie_idx[30], 0] = 2.0  # raw > 5.0
+    model.movies[movie_idx[50], 0] = 3.5  # raw > 5.0 and strictly > movie 30
+    model.movies[movie_idx[40], 0] = 0.0  # mid-range
+    model.movies[movie_idx[60], 0] = -6.0  # raw < 1.0
+
+    known_recs = predictor.predict(user_id=1, top_k=4)
+    assert [rec["movie_id"] for rec in known_recs] == [50, 30, 40, 60]
+    assert known_recs[0]["score"] == 5.0
+    assert known_recs[1]["score"] == 5.0
+    assert 1.0 <= known_recs[2]["score"] <= 5.0
+    assert known_recs[3]["score"] == 1.0
+
+    # Unknown user falls back to popularity counts, which must not be clamped to 5.0.
+    predictor.popularity.loc[10] = 25
+    unknown_recs = predictor.predict(user_id=9999, top_k=1)
+    assert unknown_recs[0]["movie_id"] == 10
+    assert unknown_recs[0]["score"] == 25.0

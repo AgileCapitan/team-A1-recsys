@@ -304,3 +304,62 @@ def test_openapi_includes_auth_and_ratings_routes():
         "/recommend/me",
     ):
         assert route in paths
+
+
+def test_api_recommendations_clamp_predicted_ratings_to_scale(tmp_path):
+    predictor = _build_fixture_predictor(tmp_path)
+    store = UserStore(tmp_path / "users.sqlite3")
+
+    model = predictor.model
+    model.movies[:, 1:] = 0.0
+    movie_idx = {int(mid): idx for idx, mid in enumerate(model.movie_ids)}
+    model.movies[movie_idx[30], 0] = 2.0
+    model.movies[movie_idx[50], 0] = 3.5
+    model.movies[movie_idx[60], 0] = -6.0
+
+    app.dependency_overrides[get_predictor] = lambda: predictor
+    app.dependency_overrides[get_user_store] = lambda: store
+    try:
+        client = TestClient(app)
+        token = client.post(
+            "/auth/register",
+            json={"username": "alice", "password": "alice-secret-password"},
+        ).json()["access_token"]
+        client.put(
+            "/auth/me/genres",
+            json={"genres": ["Action", "Comedy", "Drama"]},
+            headers=_auth_header(token),
+        )
+        for movie_id in (10, 20, 40):
+            client.post(
+                "/ratings",
+                json={"movie_id": movie_id, "rating": 5},
+                headers=_auth_header(token),
+            )
+
+        me_recs = client.get("/recommend/me?top_k=3", headers=_auth_header(token))
+        assert me_recs.status_code == 200
+        me_items = me_recs.json()["recommendations"]
+        assert [item["movie_id"] for item in me_items] == [50, 30, 60]
+        assert [item["score"] for item in me_items] == [5.0, 5.0, 1.0]
+
+        new_user_recs = client.post(
+            "/recommend/new-user",
+            json={
+                "genres": ["Action", "Comedy", "Drama"],
+                "ratings": {"10": 5, "20": 5, "40": 5},
+                "top_k": 3,
+            },
+        )
+        assert new_user_recs.status_code == 200
+        nu_items = new_user_recs.json()["recommendations"]
+        assert [item["movie_id"] for item in nu_items] == [50, 30, 60]
+        assert [item["score"] for item in nu_items] == [5.0, 5.0, 1.0]
+
+        known_user_recs = client.get("/recommend/1?top_k=4")
+        assert known_user_recs.status_code == 200
+        assert all(
+            1.0 <= item["score"] <= 5.0 for item in known_user_recs.json()["recommendations"]
+        )
+    finally:
+        app.dependency_overrides.clear()

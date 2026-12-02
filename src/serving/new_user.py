@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import csv
 import gzip
+import math
 import re
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,16 @@ from scipy.sparse import csr_matrix
 from src.models.recommender import update_factors
 
 _YEAR_SUFFIX_RE = re.compile(r"\((\d{4})\)\s*$")
+MIN_RATING_SCORE = 1.0
+MAX_RATING_SCORE = 5.0
+
+
+def clamp_predicted_rating(score: float) -> float:
+    """Clamp a raw predicted rating to the valid 1.0-5.0 scale."""
+    value = float(score)
+    if not math.isfinite(value):
+        raise ValueError(f"Predicted rating must be finite, got {value!r}.")
+    return min(MAX_RATING_SCORE, max(MIN_RATING_SCORE, value))
 
 
 def _parse_release_year(row: dict[str, str], title: str) -> int | None:
@@ -145,7 +156,8 @@ class NewUserRecommender:
         candidates.sort(key=lambda item: (-item[1], item[0]))
 
         return [
-            {**self.catalog[movie_id], "score": score} for movie_id, score in candidates[:top_k]
+            {**self.catalog[movie_id], "score": clamp_predicted_rating(score)}
+            for movie_id, score in candidates[:top_k]
         ]
 
 
