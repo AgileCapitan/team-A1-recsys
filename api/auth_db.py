@@ -3,9 +3,11 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import os
 import secrets
 import sqlite3
+import threading
 from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -88,13 +90,15 @@ class UserStore:
     def __init__(self, db_path: str | Path | None = None) -> None:
         self.db_path = resolve_database_path(db_path)
         self._schema_ready = False
+        self._schema_lock = threading.Lock()
 
     @contextmanager
     def _open_raw_connection(self):
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        connection = sqlite3.connect(self.db_path)
+        connection = sqlite3.connect(self.db_path, timeout=30.0)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
+        connection.execute("PRAGMA busy_timeout = 5000")
         try:
             with connection:
                 yield connection
@@ -148,15 +152,19 @@ class UserStore:
         )
 
     def ensure_schema(self) -> None:
-        with self._open_raw_connection() as connection:
-            columns = {
-                row["name"] for row in connection.execute("PRAGMA table_info(users)").fetchall()
-            }
-            if columns and "id" not in columns:
-                self._migrate_legacy_users_table(connection)
-            else:
-                self._create_tables(connection)
-        self._schema_ready = True
+        with self._schema_lock:
+            if self._schema_ready:
+                return
+            with self._open_raw_connection() as connection:
+                connection.execute("PRAGMA journal_mode = WAL")
+                columns = {
+                    row["name"] for row in connection.execute("PRAGMA table_info(users)").fetchall()
+                }
+                if columns and "id" not in columns:
+                    self._migrate_legacy_users_table(connection)
+                else:
+                    self._create_tables(connection)
+            self._schema_ready = True
 
     def _migrate_legacy_users_table(self, connection: sqlite3.Connection) -> None:
         """Migrate legacy Streamlit users(username, salt, password_hash, genres_json, ratings_json)."""
@@ -203,7 +211,14 @@ class UserStore:
                     continue
                 title = str(entry.get("title") or f"Movie {movie_id}")
                 predicted = entry.get("predicted_rating")
-                predicted_val = float(predicted) if predicted is not None else None
+                predicted_val: float | None = None
+                if predicted is not None:
+                    try:
+                        parsed_predicted = float(predicted)
+                        if math.isfinite(parsed_predicted):
+                            predicted_val = parsed_predicted
+                    except (TypeError, ValueError):
+                        predicted_val = None
                 connection.execute(
                     """
                     INSERT OR REPLACE INTO ratings (

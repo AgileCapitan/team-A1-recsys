@@ -161,6 +161,7 @@ class RatingCreateRequest(BaseModel):
     title: str | None = Field(default=None, description="Optional movie title.")
     predicted_rating: float | None = Field(
         default=None,
+        allow_inf_nan=False,
         description="Optional predicted score shown before rating.",
     )
 
@@ -170,6 +171,7 @@ class RatingUpdateRequest(BaseModel):
     title: str | None = Field(default=None, description="Optional updated movie title.")
     predicted_rating: float | None = Field(
         default=None,
+        allow_inf_nan=False,
         description="Optional predicted score associated with the rating.",
     )
 

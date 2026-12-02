@@ -133,9 +133,9 @@ def sign_in(
     st.rerun()
 
 
-def sign_out(client: RecommenderAPIClient | None = None) -> None:
+def sign_out(client: RecommenderAPIClient | None = None, *, revoke: bool = True) -> None:
     token = st.session_state.get(AUTH_TOKEN_KEY)
-    if token:
+    if revoke and token:
         api = client or get_api_client(token=token)
         try:
             api.logout()

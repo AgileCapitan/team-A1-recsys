@@ -99,7 +99,7 @@ def go_to(page: str) -> None:
 
 def _handle_api_error(error: APIError, fallback_message: str) -> None:
     if error.status_code == 401:
-        sign_out()
+        sign_out(revoke=False)
         st.error("Your session expired. Please log in again.")
         return
     st.error(fallback_message)
@@ -528,7 +528,10 @@ def main() -> None:
     if not render_auth_gate():
         return
 
-    client = get_api_client(base_url=BACKEND_URL, token=st.session_state.get(AUTH_TOKEN_KEY))
+    client = get_api_client(
+        base_url=os.getenv("API_URL", BACKEND_URL),
+        token=st.session_state.get(AUTH_TOKEN_KEY),
+    )
     genres = st.session_state.get(GENRES_KEY, [])
     ratings = st.session_state.get(RATINGS_KEY, {})
 
