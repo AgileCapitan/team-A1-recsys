@@ -30,6 +30,10 @@ class MovieRecommendation(BaseModel):
     release_year: int | None = Field(default=None, description="Movie release year.")
     has_poster: bool = Field(default=False, description="Whether a poster image is available.")
     poster_url: str | None = Field(default=None, description="Optional public TMDB thumbnail URL.")
+    is_new_release: bool = Field(
+        default=False,
+        description="True when the movie is a newly imported catalog item scored via genre cold-start.",
+    )
 
 
 class RecommendationResponse(BaseModel):
@@ -66,6 +70,7 @@ class CatalogMovie(BaseModel):
     release_year: int | None = Field(default=None, description="Movie release year.")
     has_poster: bool = Field(default=False)
     poster_url: str | None = Field(default=None, description="Optional public TMDB thumbnail URL.")
+    is_new_release: bool = Field(default=False)
 
 
 class CatalogOptionsResponse(BaseModel):

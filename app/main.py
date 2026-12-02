@@ -394,6 +394,8 @@ def render_movie_card(
             metadata = list(movie.get("genres") or [])
             if movie.get("release_year"):
                 metadata.insert(0, str(movie["release_year"]))
+            if movie.get("is_new_release"):
+                metadata.append("New to catalog")
             if metadata:
                 st.caption(" · ".join(metadata))
             st.write(f"**Predicted rating:** {float(movie['score']):.2f}")
