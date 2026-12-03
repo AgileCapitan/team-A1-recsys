@@ -13,10 +13,12 @@ import numpy as np
 from scipy.sparse import csr_matrix
 
 from src.models.recommender import update_factors
+from src.serving.catalog_additions import load_catalog_additions
 
 _YEAR_SUFFIX_RE = re.compile(r"\((\d{4})\)\s*$")
 MIN_RATING_SCORE = 1.0
 MAX_RATING_SCORE = 5.0
+DEFAULT_MAX_COLD_START_SLOTS = 2
 
 
 def clamp_predicted_rating(score: float) -> float:
@@ -37,16 +39,24 @@ def _parse_release_year(row: dict[str, str], title: str) -> int | None:
 
 
 class NewUserRecommender:
-    """Cold-start onboarding recommender using selected genres and user ratings."""
+    """Cold-start onboarding recommender with optional genre-centroid item cold-start."""
 
     def __init__(
         self,
         model_path: Path,
         catalog_path: Path,
         regularization: float = 3.0,
+        additions_path: Path | None = None,
+        max_cold_start_slots: int = DEFAULT_MAX_COLD_START_SLOTS,
     ) -> None:
         bundle = joblib.load(model_path)
-        self._init_from_bundle(bundle, catalog_path, regularization)
+        self._init_from_bundle(
+            bundle,
+            catalog_path,
+            regularization,
+            additions_path=additions_path,
+            max_cold_start_slots=max_cold_start_slots,
+        )
 
     @classmethod
     def from_bundle(
@@ -54,10 +64,18 @@ class NewUserRecommender:
         bundle: dict[str, Any],
         catalog_path: Path,
         regularization: float = 3.0,
+        additions_path: Path | None = None,
+        max_cold_start_slots: int = DEFAULT_MAX_COLD_START_SLOTS,
     ) -> NewUserRecommender:
         """Create a NewUserRecommender from an already-loaded model bundle."""
         instance = cls.__new__(cls)
-        instance._init_from_bundle(bundle, catalog_path, regularization)
+        instance._init_from_bundle(
+            bundle,
+            catalog_path,
+            regularization,
+            additions_path=additions_path,
+            max_cold_start_slots=max_cold_start_slots,
+        )
         return instance
 
     def _init_from_bundle(
@@ -65,16 +83,23 @@ class NewUserRecommender:
         bundle: dict[str, Any],
         catalog_path: Path,
         regularization: float,
+        *,
+        additions_path: Path | None = None,
+        max_cold_start_slots: int = DEFAULT_MAX_COLD_START_SLOTS,
     ) -> None:
         self.model = bundle["model"]
         self.model_version = bundle["model_version"]
         self.regularization = regularization
+        self.max_cold_start_slots = max(0, int(max_cold_start_slots))
 
+        self._trained_row_index: dict[int, int] = {
+            int(movie_id): row for row, movie_id in enumerate(self.model.movie_ids)
+        }
         self.catalog: dict[int, dict[str, Any]] = {}
         with Path(catalog_path).open(encoding="utf-8", newline="") as handle:
             for row in csv.DictReader(handle):
                 movie_id = int(row["movie_id"])
-                if movie_id not in self.model.movie_ids:
+                if movie_id not in self._trained_row_index:
                     continue
 
                 title = str(bundle["titles"].get(movie_id) or row.get("title") or "")
@@ -86,9 +111,10 @@ class NewUserRecommender:
                     "title": title,
                     "genres": genres,
                     "release_year": _parse_release_year(row, title),
+                    "is_new_release": False,
                 }
 
-        missing = set(self.model.movie_ids) - self.catalog.keys()
+        missing = set(self._trained_row_index) - self.catalog.keys()
         if missing:
             raise ValueError(f"Catalog is missing {len(missing)} trained movies.")
 
@@ -100,24 +126,110 @@ class NewUserRecommender:
             for movie_id in bundle["popularity"].sort_values(ascending=False, kind="stable").index
         ]
 
+        # Precompute mean MF (bias + latent factors) per genre for item cold-start scoring.
+        self._genre_centroids: dict[str, np.ndarray] = {}
+        for genre in self.genres:
+            rows = [
+                self._trained_row_index[movie_id]
+                for movie_id, meta in self.catalog.items()
+                if genre in meta["genres"]
+            ]
+            if rows:
+                self._genre_centroids[genre] = np.mean(self.model.movies[rows], axis=0)
+
+        self._cold_start_vectors: dict[int, np.ndarray] = {}
+        self.addition_poster_urls: dict[int, str] = {}
+        cold_start_entries: list[dict[str, Any]] = []
+
+        for addition in load_catalog_additions(additions_path):
+            movie_id = int(addition["movie_id"])
+            # Graduate automatically once the movie has been trained into the MF model.
+            if movie_id in self._trained_row_index:
+                if addition.get("poster_url"):
+                    self.addition_poster_urls[movie_id] = str(addition["poster_url"])
+                continue
+            matched_genres = tuple(
+                genre for genre in addition["genres"] if genre in self._genre_centroids
+            )
+            if not matched_genres:
+                continue
+
+            centroid = np.mean([self._genre_centroids[genre] for genre in matched_genres], axis=0)
+            self._cold_start_vectors[movie_id] = centroid
+            if addition.get("poster_url"):
+                self.addition_poster_urls[movie_id] = str(addition["poster_url"])
+
+            entry = {
+                "movie_id": movie_id,
+                "title": str(addition["title"]),
+                "genres": matched_genres,
+                "release_year": int(addition["release_year"]),
+                "is_new_release": True,
+                "vote_count": int(addition.get("vote_count", 0)),
+                "popularity": float(addition.get("popularity", 0.0)),
+            }
+            self.catalog[movie_id] = entry
+            cold_start_entries.append(entry)
+
+        cold_start_entries.sort(
+            key=lambda item: (-item["vote_count"], -item["popularity"], item["movie_id"])
+        )
+        self.cold_start_ids = [int(item["movie_id"]) for item in cold_start_entries]
+
     def rating_options(self, genres: list[str], per_genre: int = 25) -> list[int]:
-        """Offer popular, recognizable films from each selected genre."""
+        """Offer popular films (and curated imported releases) from each selected genre."""
         options: dict[int, None] = {}
         for genre in genres:
-            matches = [
+            trained_matches = [
                 movie_id
                 for movie_id in self.popular_ids
                 if genre in self.catalog[movie_id]["genres"]
             ]
-            for movie_id in matches[:per_genre]:
+            cold_matches = [
+                movie_id
+                for movie_id in self.cold_start_ids
+                if genre in self.catalog[movie_id]["genres"]
+            ]
+            if not cold_matches:
+                selected = trained_matches[:per_genre]
+            else:
+                cold_quota = min(len(cold_matches), max(1, per_genre // 3))
+                trained_quota = max(0, per_genre - cold_quota)
+                selected = trained_matches[:trained_quota] + cold_matches[:cold_quota]
+                if len(selected) < per_genre:
+                    remaining = per_genre - len(selected)
+                    selected.extend(trained_matches[trained_quota : trained_quota + remaining])
+                    if len(selected) < per_genre:
+                        more = per_genre - len(selected)
+                        selected.extend(cold_matches[cold_quota : cold_quota + more])
+            for movie_id in selected:
                 options[movie_id] = None
         return list(options)
+
+    def _item_vector(self, movie_id: int) -> np.ndarray:
+        row = self._trained_row_index.get(movie_id)
+        if row is not None:
+            return self.model.movies[row]
+        return self._cold_start_vectors[movie_id]
+
+    def _format_result(self, movie_id: int, raw_score: float) -> dict[str, Any]:
+        meta = self.catalog[movie_id]
+        return {
+            "movie_id": meta["movie_id"],
+            "title": meta["title"],
+            "genres": meta["genres"],
+            "release_year": meta["release_year"],
+            "is_new_release": bool(meta.get("is_new_release", False)),
+            "score": clamp_predicted_rating(raw_score),
+        }
 
     def recommend(
         self,
         genres: list[str],
         ratings: dict[int, int],
         top_k: int = 5,
+        *,
+        max_cold_start_slots: int | None = None,
     ) -> list[dict[str, Any]]:
         selected_genres = set(genres)
         if not selected_genres or selected_genres.difference(self.genres):
@@ -136,29 +248,78 @@ class NewUserRecommender:
             raise ValueError("Rate at least one movie from the selected genres.")
 
         model = self.model
-        rated_columns = model.movie_ids.get_indexer(list(ratings))
+        rated_ids = list(ratings)
+        rated_values = np.array([ratings[mid] for mid in rated_ids], dtype=float)
+        rated_item_factors = np.vstack([self._item_vector(mid) for mid in rated_ids])
         observations = csr_matrix(
             (
-                np.array(list(ratings.values()), dtype=float),
-                (np.zeros(len(ratings), dtype=int), rated_columns),
+                rated_values,
+                (np.zeros(len(rated_ids), dtype=int), np.arange(len(rated_ids), dtype=int)),
             ),
-            shape=(1, len(model.movie_ids)),
+            shape=(1, len(rated_ids)),
         )
-        user = update_factors(observations, model.movies, self.regularization, model.mean)[0]
+        user = update_factors(observations, rated_item_factors, self.regularization, model.mean)[0]
 
-        scores = model.mean + user[0] + model.movies[:, 0] + model.movies[:, 1:] @ user[1:]
-        candidates = [
+        trained_scores = model.mean + user[0] + model.movies[:, 0] + model.movies[:, 1:] @ user[1:]
+        trained_candidates = [
             (int(movie_id), float(score))
-            for movie_id, score in zip(model.movie_ids, scores, strict=True)
+            for movie_id, score in zip(model.movie_ids, trained_scores, strict=True)
             if movie_id not in ratings
             and not selected_genres.isdisjoint(self.catalog[movie_id]["genres"])
         ]
-        candidates.sort(key=lambda item: (-item[1], item[0]))
+        trained_candidates.sort(key=lambda item: (-item[1], item[0]))
 
-        return [
-            {**self.catalog[movie_id], "score": clamp_predicted_rating(score)}
-            for movie_id, score in candidates[:top_k]
-        ]
+        cold_candidates: list[tuple[int, float, int, float]] = []
+        for movie_id in self.cold_start_ids:
+            if movie_id in ratings:
+                continue
+            meta = self.catalog[movie_id]
+            if selected_genres.isdisjoint(meta["genres"]):
+                continue
+            vec = self._cold_start_vectors[movie_id]
+            raw_score = float(model.mean + user[0] + vec[0] + vec[1:] @ user[1:])
+            cold_candidates.append(
+                (
+                    movie_id,
+                    raw_score,
+                    int(meta.get("vote_count", 0)),
+                    float(meta.get("popularity", 0.0)),
+                )
+            )
+        cold_candidates.sort(key=lambda item: (-item[1], -item[2], -item[3], item[0]))
+
+        slot_cap = (
+            self.max_cold_start_slots
+            if max_cold_start_slots is None
+            else max(0, int(max_cold_start_slots))
+        )
+        slot_cap = min(slot_cap, top_k)
+
+        merged: list[tuple[int, float]] = []
+        t_idx = 0
+        c_idx = 0
+        cold_used = 0
+        while len(merged) < top_k and (
+            t_idx < len(trained_candidates) or c_idx < len(cold_candidates)
+        ):
+            has_trained = t_idx < len(trained_candidates)
+            has_cold = c_idx < len(cold_candidates)
+            can_take_cold = has_cold and (cold_used < slot_cap or not has_trained)
+
+            if can_take_cold and (
+                not has_trained or cold_candidates[c_idx][1] > trained_candidates[t_idx][1]
+            ):
+                mid, score, _, _ = cold_candidates[c_idx]
+                merged.append((mid, score))
+                c_idx += 1
+                cold_used += 1
+            elif has_trained:
+                merged.append(trained_candidates[t_idx])
+                t_idx += 1
+            else:
+                break
+
+        return [self._format_result(movie_id, score) for movie_id, score in merged]
 
 
 def build_movie_catalog(source_path: Path, output_path: Path) -> int:

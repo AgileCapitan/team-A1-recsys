@@ -1,0 +1,76 @@
+name: Ingest curated TMDB movies
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Ingestion mode (incremental = recent releases, backfill = post-2000 popular movies)
+        type: choice
+        default: incremental
+        options:
+          - incremental
+          - backfill
+      limit:
+        description: Optional max new movies to add in this run (default 30 incremental, 1000 backfill)
+        required: false
+        default: ""
+      min_votes:
+        description: Optional minimum TMDB vote_count (default 100 incremental, 500 backfill)
+        required: false
+        default: ""
+      min_year:
+        description: Start release year for backfill mode (default 2001)
+        required: false
+        default: "2001"
+      catalog_key:
+        description: Versioned base B2 catalog key (default SERVING_CATALOG_KEY or MovieLens v1)
+        required: false
+        default: ""
+  schedule:
+    - cron: "0 6 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tmdb-movie-ingest
+  cancel-in-progress: false
+
+jobs:
+  ingest:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
+      B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+      B2_ENDPOINT: ${{ vars.B2_ENDPOINT }}
+      B2_REGION: ${{ vars.B2_REGION }}
+      B2_BUCKET: ${{ vars.B2_BUCKET }}
+      INPUT_MODE: ${{ inputs.mode || 'incremental' }}
+      INPUT_LIMIT: ${{ inputs.limit }}
+      INPUT_MIN_VOTES: ${{ inputs.min_votes }}
+      INPUT_MIN_YEAR: ${{ inputs.min_year || '2001' }}
+      INPUT_CATALOG_KEY: ${{ inputs.catalog_key }}
+      SERVING_CATALOG_KEY: ${{ vars.SERVING_CATALOG_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install ingestion dependencies
+        run: pip install 'requests>=2.31.0' 'boto3>=1.34'
+      - name: Fetch and publish curated TMDB movie additions
+        run: |
+          ARGS=(
+            --mode "$INPUT_MODE"
+            --catalog-key "${INPUT_CATALOG_KEY:-${SERVING_CATALOG_KEY:-processed/movielens-1m/v1/movies.csv}}"
+            --min-year "$INPUT_MIN_YEAR"
+          )
+          if [ -n "$INPUT_LIMIT" ]; then
+            ARGS+=(--limit "$INPUT_LIMIT")
+          fi
+          if [ -n "$INPUT_MIN_VOTES" ]; then
+            ARGS+=(--min-votes "$INPUT_MIN_VOTES")
+          fi
+          python -m src.data.ingest_tmdb_movies publish "${ARGS[@]}"

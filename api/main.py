@@ -39,6 +39,7 @@ from api.schemas import (
     SavedRating,
     UserProfileResponse,
 )
+from src.serving.catalog_additions import load_addition_poster_urls
 from src.serving.posters import load_poster_urls
 from src.serving.predictor import BasePredictor, ModelPredictor, create_predictor
 
@@ -61,6 +62,7 @@ def _build_predictor_from_env() -> BasePredictor:
         model_path=os.getenv("MODEL_ARTIFACT_PATH"),
         catalog_path=os.getenv("CATALOG_PATH"),
         allow_fallback=_parse_bool_env("ALLOW_FALLBACK_PREDICTOR", True),
+        additions_path=os.getenv("CATALOG_ADDITIONS_PATH"),
     )
 
 
@@ -72,14 +74,25 @@ def _has_poster(movie_id: int) -> bool:
     return (_posters_dir() / f"{movie_id}.jpg").is_file()
 
 
-def _poster_fields(movie_id: int) -> dict:
+def _poster_fields(movie_id: int, predictor: BasePredictor | None = None) -> dict:
     catalog = Path(os.getenv("CATALOG_PATH", "artifacts/movie-catalog.csv"))
     mapping = Path(os.getenv("POSTER_MAPPING_PATH", str(catalog.with_name("movie-posters.json"))))
     url = load_poster_urls(mapping, catalog).get(movie_id)
+    if url is None and predictor is not None:
+        addition_urls = getattr(predictor, "addition_poster_urls", None)
+        if isinstance(addition_urls, dict):
+            url = addition_urls.get(movie_id)
+    if url is None:
+        additions = Path(
+            os.getenv("CATALOG_ADDITIONS_PATH", str(catalog.with_name("tmdb-additions.json")))
+        )
+        url = load_addition_poster_urls(additions).get(movie_id)
     return {"poster_url": url, "has_poster": bool(url) or _has_poster(movie_id)}
 
 
-def _to_movie_recommendation(rec: dict) -> MovieRecommendation:
+def _to_movie_recommendation(
+    rec: dict, predictor: BasePredictor | None = None
+) -> MovieRecommendation:
     movie_id = int(rec["movie_id"])
     return MovieRecommendation(
         movie_id=movie_id,
@@ -87,7 +100,8 @@ def _to_movie_recommendation(rec: dict) -> MovieRecommendation:
         score=float(rec["score"]),
         genres=list(rec.get("genres", [])),
         release_year=rec.get("release_year"),
-        **_poster_fields(movie_id),
+        is_new_release=bool(rec.get("is_new_release", False)),
+        **_poster_fields(movie_id, predictor=predictor),
     )
 
 
@@ -477,7 +491,9 @@ def recommend(
             rec for rec in recommendations_raw if int(rec["movie_id"]) not in watched_ids
         ][: request.top_k]
 
-    recommendations = [_to_movie_recommendation(rec) for rec in recommendations_raw]
+    recommendations = [
+        _to_movie_recommendation(rec, predictor=predictor) for rec in recommendations_raw
+    ]
     return RecommendationResponse(
         user_id=request.user_id,
         recommendations=recommendations,
@@ -523,7 +539,9 @@ def recommend_for_me(
         ) from exc
 
     return NewUserRecommendationResponse(
-        recommendations=[_to_movie_recommendation(rec) for rec in recommendations_raw],
+        recommendations=[
+            _to_movie_recommendation(rec, predictor=model_predictor) for rec in recommendations_raw
+        ],
         model_version=model_predictor.model_version,
         using_fallback=False,
     )
@@ -587,7 +605,11 @@ def catalog_options(
 
     return CatalogOptionsResponse(
         movies=[
-            CatalogMovie(**movie, **_poster_fields(int(movie["movie_id"]))) for movie in movies
+            CatalogMovie(
+                **movie,
+                **_poster_fields(int(movie["movie_id"]), predictor=model_predictor),
+            )
+            for movie in movies
         ],
         model_version=model_predictor.model_version,
     )
@@ -617,7 +639,9 @@ def recommend_new_user(
         ) from exc
 
     return NewUserRecommendationResponse(
-        recommendations=[_to_movie_recommendation(rec) for rec in recommendations_raw],
+        recommendations=[
+            _to_movie_recommendation(rec, predictor=model_predictor) for rec in recommendations_raw
+        ],
         model_version=model_predictor.model_version,
         using_fallback=False,
     )

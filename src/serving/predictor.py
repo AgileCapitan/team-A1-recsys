@@ -9,13 +9,18 @@ from typing import Any
 import joblib
 
 from src.models.recommender import recommend
-from src.serving.new_user import NewUserRecommender, clamp_predicted_rating
+from src.serving.new_user import (
+    DEFAULT_MAX_COLD_START_SLOTS,
+    NewUserRecommender,
+    clamp_predicted_rating,
+)
 
 logger = logging.getLogger(__name__)
 
 REQUIRED_BUNDLE_KEYS = ("model_version", "model", "history", "popularity", "titles")
 DEFAULT_MODEL_ARTIFACT_PATH = "artifacts/movielens-v1.joblib"
 DEFAULT_CATALOG_PATH = "artifacts/movie-catalog.csv"
+DEFAULT_ADDITIONS_PATH = "artifacts/tmdb-additions.json"
 
 
 class BasePredictor(ABC):
@@ -71,6 +76,8 @@ class ModelPredictor(BasePredictor):
         model_path: str | Path,
         catalog_path: str | Path | None = None,
         regularization: float = 3.0,
+        additions_path: str | Path | None = None,
+        max_cold_start_slots: int = DEFAULT_MAX_COLD_START_SLOTS,
     ) -> None:
         self.model_path = Path(model_path)
         bundle = joblib.load(self.model_path)
@@ -87,7 +94,7 @@ class ModelPredictor(BasePredictor):
         self.model = bundle["model"]
         self.history = bundle["history"]
         self.popularity = bundle["popularity"]
-        self.titles = bundle["titles"]
+        self.titles = dict(bundle["titles"])
         self.using_fallback = False
         self.artifact_loaded = True
         self.fallback_reason: str | None = None
@@ -95,15 +102,26 @@ class ModelPredictor(BasePredictor):
         self.new_user_recommender: NewUserRecommender | None = None
         self.catalog_loaded = False
         self.catalog_error: str | None = None
+        self.addition_poster_urls: dict[int, str] = {}
+        self.additions_count = 0
 
         resolved_catalog = Path(catalog_path) if catalog_path is not None else None
+        resolved_additions = Path(additions_path) if additions_path is not None else None
         if resolved_catalog is not None and resolved_catalog.is_file():
             self.new_user_recommender = NewUserRecommender.from_bundle(
                 bundle,
                 resolved_catalog,
                 regularization=regularization,
+                additions_path=resolved_additions,
+                max_cold_start_slots=max_cold_start_slots,
             )
             self.catalog_loaded = True
+            self.addition_poster_urls = dict(self.new_user_recommender.addition_poster_urls)
+            self.additions_count = len(self.new_user_recommender.cold_start_ids)
+            for movie_id in self.new_user_recommender.cold_start_ids:
+                self.titles.setdefault(
+                    movie_id, self.new_user_recommender.catalog[movie_id]["title"]
+                )
         else:
             reason = (
                 "No catalog path configured."
@@ -196,6 +214,7 @@ class ModelPredictor(BasePredictor):
                 "title": movie["title"],
                 "genres": list(movie["genres"]),
                 "release_year": movie["release_year"],
+                "is_new_release": bool(movie.get("is_new_release", False)),
             }
             for movie_id in movie_ids
             for movie in [self.new_user_recommender.catalog[movie_id]]
@@ -223,6 +242,7 @@ class ModelPredictor(BasePredictor):
                 "score": float(movie["score"]),
                 "genres": list(movie["genres"]),
                 "release_year": movie["release_year"],
+                "is_new_release": bool(movie.get("is_new_release", False)),
             }
             for movie in ranked
         ]
@@ -233,6 +253,8 @@ def create_predictor(
     catalog_path: str | Path | None = None,
     allow_fallback: bool = True,
     regularization: float = 3.0,
+    additions_path: str | Path | None = None,
+    max_cold_start_slots: int = DEFAULT_MAX_COLD_START_SLOTS,
 ) -> BasePredictor:
     """Load the configured ModelPredictor or explicitly surface fallback/error state."""
     resolved_model = Path(
@@ -250,11 +272,23 @@ def create_predictor(
         if b2_catalog.is_file():
             resolved_catalog = b2_catalog
 
+    if additions_path is not None:
+        resolved_additions: Path | None = Path(additions_path)
+    else:
+        env_additions = os.getenv("CATALOG_ADDITIONS_PATH")
+        resolved_additions = (
+            Path(env_additions)
+            if env_additions
+            else resolved_catalog.with_name("tmdb-additions.json")
+        )
+
     try:
         return ModelPredictor(
             model_path=resolved_model,
             catalog_path=resolved_catalog,
             regularization=regularization,
+            additions_path=resolved_additions,
+            max_cold_start_slots=max_cold_start_slots,
         )
     except Exception as exc:
         reason = f"{type(exc).__name__}: {exc}"
