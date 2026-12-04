@@ -204,6 +204,17 @@ class RecommenderAPIClient:
         params.append(("per_genre", int(per_genre)))
         return self._request("GET", "/catalog/options", params=params).json()
 
+    def search_catalog(
+        self,
+        query: str,
+        limit: int = 20,
+    ) -> dict[str, Any]:
+        return self._request(
+            "GET",
+            "/catalog/search",
+            params={"q": query.strip(), "limit": int(limit)},
+        ).json()
+
     def recommend_new_user(
         self,
         genres: list[str],

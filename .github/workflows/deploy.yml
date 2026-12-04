@@ -27,6 +27,10 @@ on:
         description: "Optional B2 TMDB catalog additions key (defaults to SERVING_ADDITIONS_KEY or latest catalog/tmdb-additions/vN.json)"
         required: false
         default: ""
+      metadata_key:
+        description: "Optional B2 TMDB movie metadata key (defaults to SERVING_METADATA_KEY or latest catalog/tmdb-metadata/vN.json)"
+        required: false
+        default: ""
       expected_version:
         description: "Expected model_version in bundle (optional verification)"
         required: false
@@ -195,6 +199,7 @@ jobs:
           CATALOG_KEY: ${{ steps.config.outputs.catalog_key }}
           POSTER_MAPPING_KEY: ${{ inputs.poster_mapping_key || vars.SERVING_POSTER_MAPPING_KEY }}
           ADDITIONS_KEY: ${{ inputs.additions_key || vars.SERVING_ADDITIONS_KEY }}
+          METADATA_KEY: ${{ inputs.metadata_key || vars.SERVING_METADATA_KEY }}
           EXPECTED_VERSION: ${{ steps.config.outputs.expected_version }}
           MLFLOW_RUN_ID: ${{ steps.config.outputs.mlflow_run_id }}
           MODEL_SHA256: ${{ inputs.model_sha256 }}
@@ -221,6 +226,11 @@ jobs:
             --catalog staged_artifacts/movie-catalog.csv \
             --output staged_artifacts/tmdb-additions.json
 
+          python -m src.data.enrich_tmdb_metadata stage \
+            --metadata-key "$METADATA_KEY" \
+            --catalog-key "$CATALOG_KEY" \
+            --output staged_artifacts/movie-metadata.json
+
           python -m src.serving.stage_artifacts validate \
             --model staged_artifacts/movielens-v1.joblib \
             --catalog staged_artifacts/movie-catalog.csv \
@@ -233,7 +243,7 @@ jobs:
             --expected-catalog-sha256 "$CATALOG_SHA256" \
             --manifest staged_artifacts/staged-version.json
 
-          (cd staged_artifacts && sha256sum movielens-v1.joblib movie-catalog.csv movie-posters.json tmdb-additions.json staged-version.json > SHA256SUMS)
+          (cd staged_artifacts && sha256sum movielens-v1.joblib movie-catalog.csv movie-posters.json tmdb-additions.json movie-metadata.json staged-version.json > SHA256SUMS)
 
       - name: Transfer validated artifacts to Oracle VM staging directory
         if: steps.config.outputs.should_stage == 'true'
@@ -256,6 +266,7 @@ jobs:
             staged_artifacts/movie-catalog.csv \
             staged_artifacts/movie-posters.json \
             staged_artifacts/tmdb-additions.json \
+            staged_artifacts/movie-metadata.json \
             staged_artifacts/staged-version.json \
             staged_artifacts/SHA256SUMS \
             "$VM_USER@$VM_HOST:$REMOTE_REPO/.artifacts-staging/"
@@ -311,11 +322,13 @@ jobs:
               test -s .artifacts-staging/movie-catalog.csv
               test -s .artifacts-staging/movie-posters.json
               test -s .artifacts-staging/tmdb-additions.json
+              test -s .artifacts-staging/movie-metadata.json
               test -s .artifacts-staging/staged-version.json
               mv -f .artifacts-staging/movielens-v1.joblib artifacts/movielens-v1.joblib
               mv -f .artifacts-staging/movie-catalog.csv artifacts/movie-catalog.csv
               mv -f .artifacts-staging/movie-posters.json artifacts/movie-posters.json
               mv -f .artifacts-staging/tmdb-additions.json artifacts/tmdb-additions.json
+              mv -f .artifacts-staging/movie-metadata.json artifacts/movie-metadata.json
               mv -f .artifacts-staging/staged-version.json artifacts/staged-version.json
               rm -rf .artifacts-staging
             fi
