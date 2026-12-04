@@ -9,6 +9,7 @@ from typing import Any
 import joblib
 
 from src.models.recommender import recommend
+from src.serving.movie_metadata import load_movie_metadata, search_catalog_movies
 from src.serving.new_user import (
     DEFAULT_MAX_COLD_START_SLOTS,
     NewUserRecommender,
@@ -21,6 +22,7 @@ REQUIRED_BUNDLE_KEYS = ("model_version", "model", "history", "popularity", "titl
 DEFAULT_MODEL_ARTIFACT_PATH = "artifacts/movielens-v1.joblib"
 DEFAULT_CATALOG_PATH = "artifacts/movie-catalog.csv"
 DEFAULT_ADDITIONS_PATH = "artifacts/tmdb-additions.json"
+DEFAULT_METADATA_PATH = "artifacts/movie-metadata.json"
 
 
 class BasePredictor(ABC):
@@ -78,6 +80,7 @@ class ModelPredictor(BasePredictor):
         regularization: float = 3.0,
         additions_path: str | Path | None = None,
         max_cold_start_slots: int = DEFAULT_MAX_COLD_START_SLOTS,
+        metadata_path: str | Path | None = None,
     ) -> None:
         self.model_path = Path(model_path)
         bundle = joblib.load(self.model_path)
@@ -104,6 +107,7 @@ class ModelPredictor(BasePredictor):
         self.catalog_error: str | None = None
         self.addition_poster_urls: dict[int, str] = {}
         self.additions_count = 0
+        self.metadata_path = Path(metadata_path) if metadata_path is not None else None
 
         resolved_catalog = Path(catalog_path) if catalog_path is not None else None
         resolved_additions = Path(additions_path) if additions_path is not None else None
@@ -220,6 +224,44 @@ class ModelPredictor(BasePredictor):
             for movie in [self.new_user_recommender.catalog[movie_id]]
         ]
 
+    def get_movie_metadata(self, movie_id: int) -> dict[str, Any]:
+        """Return enriched TMDB metadata for a movie_id, or empty dict if unavailable."""
+        return dict(load_movie_metadata(self.metadata_path).get(int(movie_id), {}))
+
+    def search_catalog(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
+        """Search loaded catalog movies by title, director, actor, genre, keyword, or year."""
+        if self.new_user_recommender is None:
+            raise RuntimeError(self.catalog_error or "Movie catalog is not loaded.")
+
+        clean_query = query.strip()
+        if not clean_query:
+            return []
+
+        metadata_by_id = load_movie_metadata(self.metadata_path)
+        popularity_rank: dict[int, int] = {}
+        for idx, movie_id in enumerate(self.new_user_recommender.popular_ids):
+            popularity_rank[movie_id] = idx * 2
+        for idx, movie_id in enumerate(self.new_user_recommender.cold_start_ids):
+            popularity_rank.setdefault(movie_id, idx * 2 + 1)
+
+        matches = search_catalog_movies(
+            list(self.new_user_recommender.catalog.values()),
+            metadata_by_id,
+            clean_query,
+            limit=limit,
+            popularity_rank=popularity_rank,
+        )
+        return [
+            {
+                "movie_id": movie["movie_id"],
+                "title": movie["title"],
+                "genres": list(movie["genres"]),
+                "release_year": movie["release_year"],
+                "is_new_release": bool(movie.get("is_new_release", False)),
+            }
+            for movie in matches
+        ]
+
     def recommend_new_user(
         self,
         genres: list[str],
@@ -255,6 +297,7 @@ def create_predictor(
     regularization: float = 3.0,
     additions_path: str | Path | None = None,
     max_cold_start_slots: int = DEFAULT_MAX_COLD_START_SLOTS,
+    metadata_path: str | Path | None = None,
 ) -> BasePredictor:
     """Load the configured ModelPredictor or explicitly surface fallback/error state."""
     resolved_model = Path(
@@ -282,6 +325,16 @@ def create_predictor(
             else resolved_catalog.with_name("tmdb-additions.json")
         )
 
+    if metadata_path is not None:
+        resolved_metadata: Path | None = Path(metadata_path)
+    else:
+        env_metadata = os.getenv("CATALOG_METADATA_PATH")
+        resolved_metadata = (
+            Path(env_metadata)
+            if env_metadata
+            else resolved_catalog.with_name("movie-metadata.json")
+        )
+
     try:
         return ModelPredictor(
             model_path=resolved_model,
@@ -289,6 +342,7 @@ def create_predictor(
             regularization=regularization,
             additions_path=resolved_additions,
             max_cold_start_slots=max_cold_start_slots,
+            metadata_path=resolved_metadata,
         )
     except Exception as exc:
         reason = f"{type(exc).__name__}: {exc}"

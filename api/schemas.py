@@ -34,6 +34,10 @@ class MovieRecommendation(BaseModel):
         default=False,
         description="True when the movie is a newly imported catalog item scored via genre cold-start.",
     )
+    directors: list[str] = Field(default_factory=list, description="Movie director(s).")
+    cast: list[str] = Field(default_factory=list, description="Top billed cast members.")
+    runtime_minutes: int | None = Field(default=None, description="Runtime in minutes.")
+    overview: str | None = Field(default=None, description="Concise movie synopsis.")
 
 
 class RecommendationResponse(BaseModel):
@@ -71,11 +75,24 @@ class CatalogMovie(BaseModel):
     has_poster: bool = Field(default=False)
     poster_url: str | None = Field(default=None, description="Optional public TMDB thumbnail URL.")
     is_new_release: bool = Field(default=False)
+    directors: list[str] = Field(default_factory=list)
+    cast: list[str] = Field(default_factory=list)
+    runtime_minutes: int | None = Field(default=None)
+    overview: str | None = Field(default=None)
 
 
 class CatalogOptionsResponse(BaseModel):
     movies: list[CatalogMovie] = Field(
         ..., description="Popular movies matching the selected genres for onboarding ratings."
+    )
+    model_version: str = Field(..., description="Identifier/version of the serving model.")
+
+
+class CatalogSearchResponse(BaseModel):
+    query: str = Field(..., description="Normalized search query executed against the catalog.")
+    movies: list[CatalogMovie] = Field(
+        default_factory=list,
+        description="Catalog movies matching title, director, actor, genre, keyword, or year.",
     )
     model_version: str = Field(..., description="Identifier/version of the serving model.")
 

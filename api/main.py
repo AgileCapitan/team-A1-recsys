@@ -25,6 +25,7 @@ from api.schemas import (
     CatalogGenresResponse,
     CatalogMovie,
     CatalogOptionsResponse,
+    CatalogSearchResponse,
     GenresResponse,
     GenresUpdateRequest,
     HealthResponse,
@@ -40,6 +41,7 @@ from api.schemas import (
     UserProfileResponse,
 )
 from src.serving.catalog_additions import load_addition_poster_urls
+from src.serving.movie_metadata import load_movie_metadata
 from src.serving.posters import load_poster_urls
 from src.serving.predictor import BasePredictor, ModelPredictor, create_predictor
 
@@ -63,6 +65,7 @@ def _build_predictor_from_env() -> BasePredictor:
         catalog_path=os.getenv("CATALOG_PATH"),
         allow_fallback=_parse_bool_env("ALLOW_FALLBACK_PREDICTOR", True),
         additions_path=os.getenv("CATALOG_ADDITIONS_PATH"),
+        metadata_path=os.getenv("CATALOG_METADATA_PATH"),
     )
 
 
@@ -90,6 +93,24 @@ def _poster_fields(movie_id: int, predictor: BasePredictor | None = None) -> dic
     return {"poster_url": url, "has_poster": bool(url) or _has_poster(movie_id)}
 
 
+def _metadata_fields(movie_id: int, predictor: BasePredictor | None = None) -> dict[str, Any]:
+    meta: dict[str, Any] = {}
+    if predictor is not None and hasattr(predictor, "get_movie_metadata"):
+        meta = predictor.get_movie_metadata(movie_id)
+    if not meta:
+        catalog = Path(os.getenv("CATALOG_PATH", "artifacts/movie-catalog.csv"))
+        metadata_path = Path(
+            os.getenv("CATALOG_METADATA_PATH", str(catalog.with_name("movie-metadata.json")))
+        )
+        meta = load_movie_metadata(metadata_path).get(movie_id, {})
+    return {
+        "directors": list(meta.get("directors", [])),
+        "cast": list(meta.get("cast", [])),
+        "runtime_minutes": meta.get("runtime_minutes"),
+        "overview": meta.get("overview"),
+    }
+
+
 def _to_movie_recommendation(
     rec: dict, predictor: BasePredictor | None = None
 ) -> MovieRecommendation:
@@ -102,6 +123,7 @@ def _to_movie_recommendation(
         release_year=rec.get("release_year"),
         is_new_release=bool(rec.get("is_new_release", False)),
         **_poster_fields(movie_id, predictor=predictor),
+        **_metadata_fields(movie_id, predictor=predictor),
     )
 
 
@@ -608,6 +630,46 @@ def catalog_options(
             CatalogMovie(
                 **movie,
                 **_poster_fields(int(movie["movie_id"]), predictor=model_predictor),
+                **_metadata_fields(int(movie["movie_id"]), predictor=model_predictor),
+            )
+            for movie in movies
+        ],
+        model_version=model_predictor.model_version,
+    )
+
+
+@app.get(
+    "/catalog/search",
+    response_model=CatalogSearchResponse,
+    tags=["Catalog"],
+    summary="Search catalog movies by title, director, actor, genre, keyword, or year",
+)
+def catalog_search(
+    q: str = Query(
+        ...,
+        min_length=1,
+        max_length=100,
+        description="Search text matching title, director, actor, genre, keyword, or release year.",
+    ),
+    limit: int = Query(20, ge=1, le=100, description="Maximum number of results (1-100)"),
+    predictor: BasePredictor = Depends(get_predictor),
+):
+    model_predictor = _require_catalog_predictor(predictor)
+    clean_query = q.strip()
+    if not clean_query:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="Search query must not be blank.",
+        )
+
+    movies = model_predictor.search_catalog(query=clean_query, limit=limit)
+    return CatalogSearchResponse(
+        query=clean_query,
+        movies=[
+            CatalogMovie(
+                **movie,
+                **_poster_fields(int(movie["movie_id"]), predictor=model_predictor),
+                **_metadata_fields(int(movie["movie_id"]), predictor=model_predictor),
             )
             for movie in movies
         ],

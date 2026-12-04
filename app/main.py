@@ -44,6 +44,7 @@ NEXT_PAGE_KEY = "onboarding_next_page"
 GENRE_INPUT_KEY = "onboarding_genre_input"
 LIMIT_KEY = "onboarding_recommendation_limit"
 PENDING_RATING_KEY = "onboarding_pending_rating"
+SEARCH_QUERY_KEY = "onboarding_search_query"
 PAGES = ("Onboarding", "Recommendations", "My Ratings")
 
 PAGE_STYLE = """
@@ -199,6 +200,89 @@ def update_genres() -> None:
         st.session_state[GENRE_INPUT_KEY] = st.session_state.get(GENRES_KEY, [])
 
 
+def render_movie_metadata(movie: dict[str, Any]) -> None:
+    """Render year, genres, runtime, credits, and synopsis when available."""
+    metadata = list(movie.get("genres") or [])
+    if movie.get("release_year"):
+        metadata.insert(0, str(movie["release_year"]))
+    if movie.get("runtime_minutes"):
+        metadata.append(f"{int(movie['runtime_minutes'])} min")
+    if movie.get("is_new_release"):
+        metadata.append("New to catalog")
+    if metadata:
+        st.caption(" · ".join(metadata))
+
+    credits_parts: list[str] = []
+    directors = [str(name) for name in (movie.get("directors") or []) if str(name).strip()]
+    if directors:
+        label = "Director" if len(directors) == 1 else "Directors"
+        credits_parts.append(f"**{label}:** {', '.join(directors[:3])}")
+    cast = [str(name) for name in (movie.get("cast") or []) if str(name).strip()]
+    if cast:
+        credits_parts.append(f"**Cast:** {', '.join(cast[:4])}")
+    if credits_parts:
+        st.markdown(" · ".join(credits_parts))
+
+    overview = movie.get("overview")
+    if isinstance(overview, str) and overview.strip():
+        st.caption(overview.strip())
+
+
+def render_catalog_search(
+    client: RecommenderAPIClient,
+    ratings: dict[int, dict[str, Any]],
+) -> None:
+    """Search the catalog by title, director, actor, or keyword and rate matches inline."""
+    query = st.text_input(
+        "Search by title, director, actor, or keyword",
+        placeholder="e.g. Christopher Nolan, Leonardo DiCaprio, Inception",
+        key=SEARCH_QUERY_KEY,
+    )
+    clean_query = query.strip()
+    if not clean_query:
+        return
+
+    try:
+        response = client.search_catalog(clean_query, limit=10)
+    except APIError as error:
+        st.error(f"Could not search movies. {error.detail}")
+        return
+
+    matches = response.get("movies", [])
+    if not matches:
+        st.info(f"No movies matched “{clean_query}”.")
+        return
+
+    st.caption(f"Showing {len(matches)} {'match' if len(matches) == 1 else 'matches'}")
+    for movie in matches:
+        movie_id = int(movie["movie_id"])
+        with st.container(border=True):
+            with render_poster(movie, client):
+                st.markdown(f"**{movie['title']}**")
+                render_movie_metadata(movie)
+                if movie_id in ratings:
+                    st.caption(f"Already rated: {ratings[movie_id]['rating']} / 5")
+                else:
+                    with st.form(f"onboarding_search_rate:{movie_id}"):
+                        rating = st.selectbox(
+                            "Your rating",
+                            options=[1, 2, 3, 4, 5],
+                            index=None,
+                            placeholder="Choose a rating",
+                            key=f"onboarding_search_rating:{movie_id}",
+                        )
+                        submitted = st.form_submit_button("Save rating")
+                    if submitted:
+                        if rating is None:
+                            st.warning("Choose a rating from 1 to 5.")
+                        elif persist_new_ratings(
+                            {movie_id: {"title": movie["title"], "rating": rating}},
+                            client=client,
+                        ):
+                            st.session_state.pop(PENDING_RATING_KEY, None)
+                            st.rerun()
+
+
 def render_onboarding(
     client: RecommenderAPIClient,
     genres: list[str],
@@ -231,9 +315,10 @@ def render_onboarding(
 
     st.subheader("Movies you’ve seen")
     st.caption(f"{len(ratings)} movies rated")
+    render_catalog_search(client, ratings)
 
     if not selected:
-        st.info("Choose at least one genre to see movies you can rate.")
+        st.info("Choose at least one genre to browse popular movies by genre.")
         return
 
     remaining = RATINGS_PER_BATCH
@@ -391,13 +476,7 @@ def render_movie_card(
     with st.container(border=True):
         with render_poster(movie, client):
             st.subheader(f"{rank}. {movie['title']}")
-            metadata = list(movie.get("genres") or [])
-            if movie.get("release_year"):
-                metadata.insert(0, str(movie["release_year"]))
-            if movie.get("is_new_release"):
-                metadata.append("New to catalog")
-            if metadata:
-                st.caption(" · ".join(metadata))
+            render_movie_metadata(movie)
             st.write(f"**Predicted rating:** {float(movie['score']):.2f}")
             render_card_rating(movie, genres, ratings, client=client)
 

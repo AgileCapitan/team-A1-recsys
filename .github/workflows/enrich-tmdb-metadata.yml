@@ -1,0 +1,53 @@
+name: Enrich TMDB movie metadata
+
+on:
+  workflow_dispatch:
+    inputs:
+      limit:
+        description: Optional max number of unenriched movies to fetch in this run (blank = all missing)
+        required: false
+        default: ""
+      catalog_key:
+        description: Versioned base B2 catalog key (default SERVING_CATALOG_KEY or MovieLens v1)
+        required: false
+        default: ""
+  schedule:
+    - cron: "0 7 * * 1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tmdb-metadata-enrich
+  cancel-in-progress: false
+
+jobs:
+  enrich:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      TMDB_READ_TOKEN: ${{ secrets.TMDB_READ_TOKEN }}
+      B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+      B2_ENDPOINT: ${{ vars.B2_ENDPOINT }}
+      B2_REGION: ${{ vars.B2_REGION }}
+      B2_BUCKET: ${{ vars.B2_BUCKET }}
+      INPUT_LIMIT: ${{ inputs.limit }}
+      INPUT_CATALOG_KEY: ${{ inputs.catalog_key }}
+      SERVING_CATALOG_KEY: ${{ vars.SERVING_CATALOG_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install enrichment dependencies
+        run: pip install 'requests>=2.31.0' 'boto3>=1.34'
+      - name: Enrich missing TMDB metadata and publish to B2
+        run: |
+          ARGS=(
+            --catalog-key "${INPUT_CATALOG_KEY:-${SERVING_CATALOG_KEY:-processed/movielens-1m/v1/movies.csv}}"
+          )
+          if [ -n "$INPUT_LIMIT" ]; then
+            ARGS+=(--limit "$INPUT_LIMIT")
+          fi
+          python -m src.data.enrich_tmdb_metadata publish "${ARGS[@]}"
