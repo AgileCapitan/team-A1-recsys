@@ -122,6 +122,15 @@ export function StarRating({ movieId, title, userRating, canRate, onRate }) {
 export function MovieCard({ movie, onRate, featured = false }) {
   const [failedSources, setFailedSources] = useState([]);
   const poster = [movie.poster, movie.alternate_poster].find(url => url && !failedSources.includes(url));
+  const metaParts = [
+    movie.release_year,
+    ...(movie.genres || []),
+    movie.runtime_minutes ? `${movie.runtime_minutes} min` : null,
+    movie.is_new_release ? "New to catalog" : null,
+  ].filter(Boolean);
+  const directors = (movie.directors || []).filter(Boolean).slice(0, 3);
+  const cast = (movie.cast || []).filter(Boolean).slice(0, 4);
+  const overview = typeof movie.overview === "string" ? movie.overview.trim() : "";
 
   return (
     <article className={featured ? "movie-card feature" : "movie-card"} style={{"--hue": (movie.movie_id * 47) % 360}}>
@@ -134,7 +143,24 @@ export function MovieCard({ movie, onRate, featured = false }) {
       <div className="movie-details">
         {featured && <p className="eyebrow">Featured recommendation</p>}
         <h3>{movie.title}</h3>
-        <p className="movie-meta">{[movie.release_year, ...movie.genres].filter(Boolean).join(" · ")}</p>
+        {metaParts.length > 0 && <p className="movie-meta">{metaParts.join(" · ")}</p>}
+        {(directors.length > 0 || cast.length > 0) && (
+          <p className="movie-credits">
+            {directors.length > 0 && (
+              <>
+                <strong>{directors.length === 1 ? "Director:" : "Directors:"}</strong>{" "}
+                {directors.join(", ")}
+              </>
+            )}
+            {directors.length > 0 && cast.length > 0 && " · "}
+            {cast.length > 0 && (
+              <>
+                <strong>Cast:</strong> {cast.join(", ")}
+              </>
+            )}
+          </p>
+        )}
+        {overview && <p className="movie-overview">{overview}</p>}
         {movie.votes != null ? <>
           <p className="movie-score"><strong>{movie.average.toFixed(2)}</strong><span>Audience average / 5</span></p>
           <p className="movie-meta">{movie.votes.toLocaleString()} MovieLens ratings</p>
