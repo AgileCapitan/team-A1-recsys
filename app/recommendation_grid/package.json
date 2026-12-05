@@ -1,0 +1,14 @@
+{
+  "name": "recsys-recommendation-grid",
+  "private": true,
+  "scripts": {
+    "build": "esbuild grid.jsx --bundle --minify --format=esm --outfile=dist/grid.js"
+  },
+  "dependencies": {
+    "react": "19.2.6",
+    "react-dom": "19.2.6"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.1"
+  }
+}

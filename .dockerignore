@@ -45,3 +45,6 @@ Thumbs.db
 # Notebooks & Data artifacts
 notebooks/.ipynb_checkpoints/
 artifacts/
+
+# React recommendation grid build
+app/recommendation_grid/node_modules/

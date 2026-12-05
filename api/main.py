@@ -98,6 +98,8 @@ def _to_movie_recommendation(
         movie_id=movie_id,
         title=str(rec["title"]),
         score=float(rec["score"]),
+        scoring_method=rec.get("scoring_method"),
+        training_rating_count=rec.get("training_rating_count"),
         genres=list(rec.get("genres", [])),
         release_year=rec.get("release_year"),
         is_new_release=bool(rec.get("is_new_release", False)),

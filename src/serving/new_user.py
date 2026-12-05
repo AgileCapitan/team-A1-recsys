@@ -121,6 +121,7 @@ class NewUserRecommender:
         self.genres = sorted(
             {genre for movie in self.catalog.values() for genre in movie["genres"]}
         )
+        self.training_rating_counts = bundle["popularity"].to_dict()
         self.popular_ids = [
             int(movie_id)
             for movie_id in bundle["popularity"].sort_values(ascending=False, kind="stable").index
@@ -221,6 +222,10 @@ class NewUserRecommender:
             "release_year": meta["release_year"],
             "is_new_release": bool(meta.get("is_new_release", False)),
             "score": clamp_predicted_rating(raw_score),
+            "scoring_method": (
+                "movie_factors" if movie_id in self._trained_row_index else "genre_estimate"
+            ),
+            "training_rating_count": int(self.training_rating_counts.get(movie_id, 0)),
         }
 
     def recommend(

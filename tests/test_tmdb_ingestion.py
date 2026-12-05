@@ -501,6 +501,8 @@ def test_api_serves_imported_tmdb_movies_posters_and_ratings_flow(tmp_path):
         recs = client.get("/recommend/me?top_k=5", headers=headers).json()["recommendations"]
         rec_inception = next(r for r in recs if r["movie_id"] == 1_027_205)
         assert rec_inception["is_new_release"] is True
+        assert rec_inception["scoring_method"] == "genre_estimate"
+        assert rec_inception["training_rating_count"] == 0
         assert rec_inception["poster_url"] == "https://image.tmdb.org/t/p/w185/inc.jpg"
         assert 1.0 <= rec_inception["score"] <= 5.0
 

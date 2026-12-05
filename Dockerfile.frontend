@@ -1,3 +1,10 @@
+FROM node:24-alpine AS recommendation-grid
+WORKDIR /grid
+COPY app/recommendation_grid/package*.json ./
+RUN npm ci --no-audit --no-fund
+COPY app/recommendation_grid/grid.jsx ./
+RUN npm run build
+
 # Streamlit Frontend Dockerfile
 FROM python:3.12-slim
 
@@ -20,6 +27,8 @@ RUN pip install --no-cache-dir --upgrade pip && \
 
 # Copy frontend source code
 COPY app/ ./app/
+COPY --from=recommendation-grid /grid/dist/grid.js ./app/recommendation_grid/dist/grid.js
+COPY .streamlit/config.toml ./.streamlit/config.toml
 
 EXPOSE 8501
 

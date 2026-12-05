@@ -9,9 +9,4 @@ enableXsrfProtection = false
 gatherUsageStats = false
 
 [theme]
-base = "light"
-primaryColor = "#0F766E"
-backgroundColor = "#FAFBFC"
-secondaryBackgroundColor = "#EEF3F5"
-textColor = "#17282F"
-font = "sans serif"
+base = "dark"
