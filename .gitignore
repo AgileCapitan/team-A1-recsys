@@ -20,3 +20,7 @@ mlruns/
 /artifacts/
 # Local uncompressed copy of the dataset (use compressed_data.csv.gz)
 /compressed_data.csv
+
+# React recommendation grid build
+app/recommendation_grid/node_modules/
+app/recommendation_grid/dist/

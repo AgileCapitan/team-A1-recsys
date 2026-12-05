@@ -243,6 +243,8 @@ class ModelPredictor(BasePredictor):
                 "genres": list(movie["genres"]),
                 "release_year": movie["release_year"],
                 "is_new_release": bool(movie.get("is_new_release", False)),
+                "scoring_method": movie["scoring_method"],
+                "training_rating_count": movie["training_rating_count"],
             }
             for movie in ranked
         ]

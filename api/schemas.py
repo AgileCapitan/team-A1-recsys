@@ -1,3 +1,5 @@
+from typing import Literal
+
 from pydantic import BaseModel, Field
 
 
@@ -23,6 +25,8 @@ class RecommendationRequest(BaseModel):
 
 
 class MovieRecommendation(BaseModel):
+    scoring_method: Literal["movie_factors", "genre_estimate"] | None = None
+    training_rating_count: int | None = Field(default=None, ge=0)
     movie_id: int = Field(..., description="Unique identifier of the recommended movie.")
     title: str = Field(..., description="Title of the movie.")
     score: float = Field(..., description="Predicted relevance or rating score.")

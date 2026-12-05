@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import json
 import os
+import re
+from base64 import b64encode
+from html import escape
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
 import streamlit as st
+from PIL import Image
 
 try:
     from app.api_client import APIError, RecommenderAPIClient
@@ -44,12 +50,18 @@ NEXT_PAGE_KEY = "onboarding_next_page"
 GENRE_INPUT_KEY = "onboarding_genre_input"
 LIMIT_KEY = "onboarding_recommendation_limit"
 PENDING_RATING_KEY = "onboarding_pending_rating"
-PAGES = ("Onboarding", "Recommendations", "My Ratings")
+PAGES = ("Recommendations", "Rate Movies", "My Ratings")
+GRID_ASSETS = Path(__file__).parent / "recommendation_grid"
+SCORING_EXPLANATIONS = {
+    "movie_factors": "Learned movie factors from MovieLens, scored using your rating history.",
+    "genre_estimate": "Genre-based estimate scored using your rating history. "
+    "This movie has no learned movie factors yet.",
+}
 
 PAGE_STYLE = """
 <style>
 .block-container {
-    max-width: 1120px;
+    max-width: 1450px;
     padding-top: 2.75rem;
     padding-bottom: 4rem;
 }
@@ -65,6 +77,36 @@ PAGE_STYLE = """
     white-space: normal;
     overflow-wrap: anywhere;
 }
+.taste-header {
+    background: radial-gradient(ellipse at 93% 5%, #55394b, transparent 62%), #18181e;
+    color: #fff6e8; border-radius: 1rem; padding: clamp(1.4rem, 4vw, 3rem);
+    margin-bottom: .65rem;
+}
+.taste-header h1 { font: 600 clamp(2.2rem, 5vw, 3.8rem)/1.07 Georgia, serif;
+    color: inherit; margin: 0 0 .6rem; padding: 0; letter-spacing: -.045em; }
+.taste-header p { color: #e0d8d1; margin: 0; }
+.diary-cover { width: min(100%, 88px); aspect-ratio: 2 / 3; border-radius: .4rem;
+    overflow: hidden; background: repeating-radial-gradient(ellipse at 100% 0%,
+    transparent 0 9px, #ffffff25 10px 11px, transparent 12px 19px),
+    linear-gradient(140deg, hsl(var(--h) 32% 42%), #191820); }
+.diary-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.st-key-film_navigation [role="radiogroup"] {
+    display:flex; flex-wrap:wrap; gap:.3rem; padding:.3rem; width:fit-content;
+    border-radius:.8rem; border:1px solid #ffffff24; background:#201e22;
+}
+.st-key-film_navigation [role="radiogroup"] label {
+    margin:0; border-radius:.5rem; padding:.45rem .85rem; color:#e4dcd2;
+}
+.st-key-film_navigation [role="radiogroup"] label:has(input:checked) {
+    background:#f4efe4; color:#222027;
+}
+.st-key-film_navigation [role="radiogroup"] label:focus-within { outline:2px solid #e8ad60; }
+.st-key-film_navigation [role="radiogroup"] label > div:first-child { position:absolute; opacity:0; }
+.diary-title { font-size:1.15rem; line-height:1.3; min-height:2.6em; margin:0;
+    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+@media(min-width: 641px) {
+    [class*="st-key-diary_entry_"] [data-testid="stCaptionContainer"] { min-height:3.3em; }
+}
 </style>
 """
 
@@ -74,11 +116,25 @@ def fetch_poster(base_url: str, movie_id: int, poster_url: str | None) -> bytes 
     return RecommenderAPIClient(base_url).get_poster_bytes(movie_id, poster_url)
 
 
+@st.cache_data(show_spinner=False)
+def artwork_ids() -> dict:
+    path = Path(__file__).parent / "assets" / "movie-artwork-ids.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def alternate_poster(movie: dict[str, Any]) -> str | None:
+    match = artwork_ids().get(str(movie["movie_id"]))
+    if match and str(match[0]) == str(movie.get("release_year")):
+        return f"https://images.metahub.space/poster/medium/tt{match[1]}/img"
+    return None
+
+
 def render_poster(movie: dict[str, Any], client: RecommenderAPIClient):
     """Return a details container even when optional artwork is unavailable."""
     poster = None
     if movie.get("poster_url") or movie.get("has_poster"):
         poster = fetch_poster(client.base_url, int(movie["movie_id"]), movie.get("poster_url"))
+    poster = poster or alternate_poster(movie)
     if poster:
         image_column, details = st.columns([1, 5])
         image_column.image(poster, width=95)
@@ -86,11 +142,52 @@ def render_poster(movie: dict[str, Any], client: RecommenderAPIClient):
     return st.container()
 
 
+@st.cache_data(ttl=3600, max_entries=512, show_spinner=False)
+def grid_poster(base_url: str, movie_id: int, poster_url: str | None) -> str | None:
+    poster = fetch_poster(base_url, movie_id, poster_url)
+    if not poster:
+        return None
+
+    with Image.open(BytesIO(poster)) as image:
+        image.thumbnail((220, 330))
+        output = BytesIO()
+        image.convert("RGB").save(output, format="JPEG", quality=82)
+    return "data:image/jpeg;base64," + b64encode(output.getvalue()).decode("ascii")
+
+
+@st.cache_resource
+def load_recommendation_grid():
+    bundle = GRID_ASSETS / "dist" / "grid.js"
+    if not bundle.is_file() or not hasattr(st.components, "v2"):
+        return None
+    return st.components.v2.component(
+        "recsys_recommendation_grid",
+        html='<div class="movie-grid"></div>',
+        css=(GRID_ASSETS / "grid.css").read_text(encoding="utf-8"),
+        js=bundle.read_text(encoding="utf-8"),
+    )
+
+
+def recommendation_evidence(movie: dict[str, Any], genres: list[str]) -> dict[str, Any]:
+    source = SCORING_EXPLANATIONS.get(
+        movie.get("scoring_method"),
+        "The recommender estimates a score using your saved ratings.",
+    )
+    return {
+        "matched_genres": [genre for genre in genres if genre in (movie.get("genres") or [])],
+        "scoring_explanation": source,
+        "training_rating_count": movie.get("training_rating_count"),
+    }
+
+
 def render_credits() -> None:
     with st.expander("Credits"):
         st.image(str(Path(__file__).parent / "assets" / "tmdb.svg"), width=130)
         st.write("This product uses the TMDB API but is not endorsed or certified by TMDB.")
-        st.markdown("Movie images provided by [TMDB](https://www.themoviedb.org).")
+        st.markdown(
+            "Poster sources: [TMDB](https://www.themoviedb.org) and MetaHub. "
+            "Alternate posters use MovieLens-to-IMDb identifiers."
+        )
 
 
 def go_to(page: str) -> None:
@@ -199,16 +296,25 @@ def update_genres() -> None:
         st.session_state[GENRE_INPUT_KEY] = st.session_state.get(GENRES_KEY, [])
 
 
+@st.cache_data(ttl=300, max_entries=8, show_spinner=False)
+def catalog_for_rating(base_url: str, version: str, genres: tuple[str, ...], _client):
+    """The catalog is public and shared across accounts. Ratings stay session-specific."""
+    return _client.get_rating_options(genres=list(genres), per_genre=5000)["movies"]
+
+
 def render_onboarding(
     client: RecommenderAPIClient,
     genres: list[str],
     ratings: dict[int, dict[str, Any]],
 ) -> None:
-    st.title("Set your movie preferences")
-    st.write("Choose genres you like, then rate at least three movies you’ve seen.")
+    st.html(
+        '<header class="taste-header"><h1>Rate movies</h1>'
+        "<p>Search for films you’ve seen and add your ratings.</p></header>"
+    )
 
     try:
-        available = client.get_genres().get("genres", [])
+        catalog = client.get_genres()
+        available = catalog.get("genres", [])
     except APIError as error:
         st.error(f"Could not load genres. {error.detail}")
         return
@@ -217,43 +323,49 @@ def render_onboarding(
         st.info("The movie catalog is currently unavailable.")
         return
 
-    st.subheader("Genres")
-    if GENRE_INPUT_KEY not in st.session_state:
-        st.session_state[GENRE_INPUT_KEY] = [genre for genre in genres if genre in available]
+    genre_col, progress_col = st.columns([2, 1])
+    with genre_col.container(border=True, height="stretch"):
+        st.subheader("Genre preferences")
+        if GENRE_INPUT_KEY not in st.session_state:
+            st.session_state[GENRE_INPUT_KEY] = [genre for genre in genres if genre in available]
 
-    selected = st.multiselect(
-        "Genres you enjoy",
-        options=available,
-        key=GENRE_INPUT_KEY,
-        on_change=update_genres,
-        help="Select your favorite first. It appears on your dashboard.",
-    )
+        selected = st.multiselect(
+            "Genres you enjoy",
+            options=available,
+            key=GENRE_INPUT_KEY,
+            on_change=update_genres,
+            help="Optional. Choose genres to narrow your recommendations. Movie search covers all genres.",
+        )
 
-    st.subheader("Movies you’ve seen")
-    st.caption(f"{len(ratings)} movies rated")
-
-    if not selected:
-        st.info("Choose at least one genre to see movies you can rate.")
-        return
+    with progress_col.container(border=True, height="stretch"):
+        st.metric("Movies rated", len(ratings))
+        if len(ratings) < MIN_RATINGS:
+            st.progress(len(ratings) / MIN_RATINGS)
+            st.caption(f"Rate {MIN_RATINGS - len(ratings)} more to get your first recommendations.")
+        else:
+            st.caption("Your saved ratings power your recommendations.")
+    st.subheader("Search the movie catalog")
 
     remaining = RATINGS_PER_BATCH
     try:
-        response = client.get_rating_options(genres=selected, per_genre=200)
+        movies = catalog_for_rating(
+            client.base_url, catalog.get("model_version", ""), tuple(available), client
+        )
     except APIError as error:
         st.error(f"Could not load movie choices. {error.detail}")
     else:
         options = {
             int(movie["movie_id"]): movie
-            for movie in response.get("movies", [])
+            for movie in movies
             if int(movie["movie_id"]) not in ratings
         }
 
         if not options:
-            st.info("Choose another genre to find more movies to rate.")
+            st.info("You’ve rated all available movies.")
         else:
             batch = f"{len(ratings)}:" + "|".join(sorted(selected))
             chosen = st.multiselect(
-                "Find familiar movies",
+                "Search by movie title",
                 options=list(options),
                 format_func=lambda movie_id: options[movie_id]["title"],
                 max_selections=remaining,
@@ -285,9 +397,7 @@ def render_onboarding(
                 if submitted:
                     if len(new_ratings) != len(chosen):
                         st.warning("Enter a rating for every selected movie.")
-                    elif persist_genres(selected, client=client) and persist_new_ratings(
-                        new_ratings, client=client
-                    ):
+                    elif persist_new_ratings(new_ratings, client=client):
                         st.session_state.pop(PENDING_RATING_KEY, None)
                         st.rerun()
 
@@ -319,7 +429,7 @@ def render_metrics(
     favorite_column.metric("Favorite movie", favorite["title"])
     highest_column.metric("Highest rating", f"{highest} / 5")
     average_column.metric("Average rating", f"{average:.1f} / 5")
-    genre_column.metric("Favorite genre", genres[0])
+    genre_column.metric("Favorite genre", genres[0] if genres else "Any genre")
 
 
 def begin_card_rating(movie_id: int, predicted_rating: float) -> None:
@@ -399,7 +509,68 @@ def render_movie_card(
             if metadata:
                 st.caption(" · ".join(metadata))
             st.write(f"**Predicted rating:** {float(movie['score']):.2f}")
+            evidence = recommendation_evidence(movie, genres)
+            with st.expander("Why this movie?"):
+                if evidence["matched_genres"]:
+                    st.write(
+                        "Matches your selected genres: " + ", ".join(evidence["matched_genres"])
+                    )
+                st.write(evidence["scoring_explanation"])
+                if evidence["training_rating_count"] is not None:
+                    st.caption(
+                        f"{evidence['training_rating_count']:,} ratings in the training data."
+                    )
             render_card_rating(movie, genres, ratings, client=client)
+
+
+@st.cache_data(show_spinner=False)
+def community_ranking():
+    path = Path(__file__).parent / "assets" / "top-rated.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def render_community_shelf(client, ratings):
+    ranking = community_ranking()
+    description = (
+        f"At least {ranking['minimum_votes']:,} ratings per film. Rankings give more weight "
+        "to averages supported by more votes."
+    )
+    movies = ranking["movies"]
+    component = load_recommendation_grid()
+    if component is None:
+        st.subheader("Top rated on MovieLens")
+        st.caption(description)
+        for movie in movies:
+            st.write(
+                f"{movie['rank']}. {movie['title']} · {movie['average']:.2f}/5 "
+                f"from {movie['votes']:,} ratings"
+            )
+        return
+
+    cards = [
+        {
+            **movie,
+            "alternate_poster": alternate_poster(movie),
+            "can_rate": movie["movie_id"] not in ratings,
+        }
+        for movie in movies
+    ]
+    result = component(
+        key="community_ranking",
+        data={"community": True, "movies": cards, "description": description},
+        on_rating_change=lambda: None,
+    )
+    event = getattr(result, "rating", None)
+    if not isinstance(event, dict):
+        return
+    mid, value = event.get("movie_id"), event.get("rating")
+    if type(mid) is not int or mid in ratings or type(value) is not int or not 1 <= value <= 5:
+        return
+    movie = next((item for item in movies if item["movie_id"] == mid), None)
+    if movie and persist_new_ratings(
+        {mid: {"title": movie["title"], "rating": value}}, client=client
+    ):
+        st.rerun()
 
 
 def render_dashboard(
@@ -409,29 +580,27 @@ def render_dashboard(
 ) -> None:
     st.title("Your recommendations")
 
-    if not genres or len(ratings) < MIN_RATINGS:
-        st.info("Choose genres and save at least three ratings to see recommendations.")
+    if len(ratings) < MIN_RATINGS:
+        st.info(f"Rate {MIN_RATINGS - len(ratings)} more to get your first recommendations.")
         st.button(
-            "Go to onboarding",
+            "Rate movies",
             type="primary",
             on_click=go_to,
-            args=("Onboarding",),
+            args=("Rate Movies",),
         )
+        render_community_shelf(client, ratings)
         return
 
-    render_metrics(genres, ratings)
-    st.divider()
-
-    st.subheader("Movies to watch")
-    limit = st.slider("Number of recommendations", 1, 20, 5, key=LIMIT_KEY)
-    st.info("Predicted ratings are estimates based on the movies you’ve rated.")
+    with st.sidebar:
+        limit = st.slider("Number of recommendations", 1, 20, 20, key=LIMIT_KEY)
 
     try:
+        candidates = genres or client.get_genres()["genres"]
         if client.token:
-            response = client.recommend_for_me(top_k=limit, genres=genres)
+            response = client.recommend_for_me(top_k=limit, genres=candidates)
         else:
             response = client.recommend_new_user(
-                genres=genres,
+                genres=candidates,
                 ratings={movie_id: entry["rating"] for movie_id, entry in ratings.items()},
                 top_k=limit,
             )
@@ -442,11 +611,72 @@ def render_dashboard(
     movies = response.get("recommendations", [])
     if not movies:
         st.info("No unrated movies match your selected genres.")
+        render_community_shelf(client, ratings)
         return
 
-    st.caption(f"Model version · {response.get('model_version', 'unknown')}")
+    component = load_recommendation_grid()
+    if component is None:
+        for rank, movie in enumerate(movies, start=1):
+            render_movie_card(rank, movie, client, genres, ratings)
+        render_community_shelf(client, ratings)
+        render_metrics(genres, ratings)
+        return
+
+    cards = []
+    movies_by_id = {}
     for rank, movie in enumerate(movies, start=1):
-        render_movie_card(rank, movie, client, genres, ratings)
+        movie_id = int(movie["movie_id"])
+        movies_by_id[movie_id] = movie
+        poster = None
+        url = movie.get("poster_url") or ""
+        if re.fullmatch(r"https://image\.tmdb\.org/t/p/w185/[A-Za-z0-9]+\.(jpg|png)", url):
+            poster = url.replace("/w185/", "/w500/")
+        elif movie.get("has_poster"):
+            poster = grid_poster(client.base_url, movie_id, None)
+        cards.append(
+            {
+                **recommendation_evidence(movie, genres),
+                "movie_id": movie_id,
+                "rank": rank,
+                "title": movie["title"],
+                "score": float(movie["score"]),
+                "genres": movie.get("genres") or [],
+                "release_year": movie.get("release_year"),
+                "poster": poster,
+                "alternate_poster": alternate_poster(movie),
+                "can_rate": movie_id not in ratings,
+            }
+        )
+
+    result = component(
+        key="onboarding_recommendation_grid",
+        data={"movies": cards},
+        on_rating_change=lambda: None,
+    )
+    st.caption(
+        f"Scores estimate your rating out of 5 · Model {response.get('model_version', 'unknown')}"
+    )
+    render_community_shelf(client, ratings)
+    st.subheader("Your taste profile")
+    render_metrics(genres, ratings)
+    event = getattr(result, "rating", None)
+    if not isinstance(event, dict):
+        return
+
+    movie_id, rating = event.get("movie_id"), event.get("rating")
+    if type(movie_id) is not int or type(rating) is not int or not 1 <= rating <= 5:
+        return
+    movie = movies_by_id.get(movie_id)
+    if movie is None or movie_id in ratings:
+        return
+
+    entry = {
+        "title": movie["title"],
+        "rating": rating,
+        "predicted_rating": float(movie["score"]),
+    }
+    if persist_new_ratings({movie_id: entry}, client=client):
+        st.rerun()
 
 
 def render_my_ratings(
@@ -455,26 +685,48 @@ def render_my_ratings(
     *,
     client: RecommenderAPIClient | None = None,
 ) -> None:
-    st.title("My Ratings")
-    st.write("Review, compare, update, or delete your saved movie ratings.")
+    st.html(
+        '<header class="taste-header"><h1>My Ratings</h1>'
+        "<p>Your film diary. Revisit a score or compare it with the original prediction.</p></header>"
+    )
 
     if not ratings:
         st.info("Your saved ratings will appear here.")
-        st.button("Go to onboarding", on_click=go_to, args=("Onboarding",))
+        st.button("Rate movies", on_click=go_to, args=("Rate Movies",))
         return
 
-    st.caption(f"{len(ratings)} {'movie' if len(ratings) == 1 else 'movies'} rated")
+    scores = [entry["rating"] for entry in ratings.values()]
+    total, average, highest = st.columns(3)
+    total.metric("Films rated", len(scores))
+    average.metric("Average rating", f"{sum(scores) / len(scores):.1f} / 5")
+    highest.metric("Highest rating", f"{max(scores)} / 5")
 
     updated: dict[int, dict[str, Any]] = {}
-    for movie_id, entry in sorted(ratings.items(), key=lambda item: item[1]["title"].casefold()):
-        with st.container(border=True):
-            rating_col, action_col = st.columns([4, 1])
+    ordered = sorted(ratings.items(), key=lambda item: item[1]["title"].casefold())
+    for i, (movie_id, entry) in enumerate(ordered):
+        if i % 2 == 0:
+            columns = st.columns(2)
+        with columns[i % 2].container(border=True, height="stretch", key=f"diary_entry_{movie_id}"):
+            art_col, rating_col = st.columns([1, 3])
+            year = re.search(r"\((\d{4})\)\s*$", entry["title"])
+            poster = alternate_poster(
+                {"movie_id": movie_id, "release_year": year[1] if year else None}
+            )
+            image = (
+                f'<img src="{escape(poster, quote=True)}" alt="" loading="lazy">' if poster else ""
+            )
+            art_col.html(
+                f'<div class="diary-cover" style="--h:{int(movie_id) * 47 % 360}">{image}</div>'
+            )
             with rating_col:
+                title = escape(entry["title"], quote=True)
+                st.html(f'<h3 class="diary-title" title="{title}">{title}</h3>')
                 rating = st.selectbox(
                     entry["title"],
                     options=[1, 2, 3, 4, 5],
                     index=entry["rating"] - 1,
                     key=f"onboarding_edit_rating:{movie_id}",
+                    label_visibility="collapsed",
                 )
 
                 predicted = entry.get("predicted_rating")
@@ -486,8 +738,9 @@ def render_my_ratings(
                         f"Difference: {difference:+.2f}"
                     )
 
-            with action_col:
-                st.write("")
+                else:
+                    st.caption("Rated without a prediction")
+
                 if st.button("Delete", key=f"onboarding_delete_rating:{movie_id}"):
                     if delete_saved_rating(movie_id, client=client):
                         st.rerun()
@@ -508,16 +761,16 @@ def render_my_ratings(
         remaining_to_start = MIN_RATINGS - len(ratings)
         movie_label = "movie" if remaining_to_start == 1 else "movies"
         st.info(
-            f"Rate {remaining_to_start} more {movie_label} in Onboarding to see recommendations."
+            f"Rate {remaining_to_start} more {movie_label} in Rate Movies to see recommendations."
         )
         if st.button("Save edits", type="primary", key="onboarding_save_edits"):
             if persist_rating_updates(updated, client=client):
                 st.session_state.pop(PENDING_RATING_KEY, None)
                 st.rerun()
         st.button(
-            "Go to onboarding",
+            "Rate movies",
             on_click=go_to,
-            args=("Onboarding",),
+            args=("Rate Movies",),
             key="onboarding_my_ratings_to_onboarding",
         )
 
@@ -525,7 +778,8 @@ def render_my_ratings(
 def main() -> None:
     st.set_page_config(page_title="Movie Recommender", layout="wide")
     st.markdown(PAGE_STYLE, unsafe_allow_html=True)
-    render_credits()
+    with st.sidebar:
+        render_credits()
 
     if not render_auth_gate():
         return
@@ -537,16 +791,21 @@ def main() -> None:
     genres = st.session_state.get(GENRES_KEY, [])
     ratings = st.session_state.get(RATINGS_KEY, {})
 
-    default_page = "Recommendations" if genres and len(ratings) >= MIN_RATINGS else "Onboarding"
+    default_page = "Recommendations" if len(ratings) >= MIN_RATINGS else "Rate Movies"
     next_page = st.session_state.pop(NEXT_PAGE_KEY, None)
     if next_page is not None:
         st.session_state[PAGE_KEY] = next_page
     else:
         st.session_state.setdefault(PAGE_KEY, default_page)
 
-    page = st.sidebar.radio("Go to", PAGES, key=PAGE_KEY)
+    if st.session_state[PAGE_KEY] not in PAGES:
+        st.session_state[PAGE_KEY] = default_page
+    with st.container(key="film_navigation"):
+        page = st.radio(
+            "Navigate", PAGES, key=PAGE_KEY, horizontal=True, label_visibility="collapsed"
+        )
 
-    if page == "Onboarding":
+    if page == "Rate Movies":
         render_onboarding(client, genres, ratings)
     elif page == "Recommendations":
         render_dashboard(client, genres, ratings)

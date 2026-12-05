@@ -210,7 +210,7 @@ def test_render_my_ratings_ui_edit_delete_flow_and_under_min_handling(tmp_path, 
         assert set(at.session_state[onboarding_auth.RATINGS_KEY]) == {10, 30}
         assert set(_load_saved_ratings(store, "alice", "alice-secret-password")) == {10, 30}
         assert any(
-            "Rate 1 more movie in Onboarding to see recommendations." in msg.value
+            "Rate 1 more movie in Rate Movies to see recommendations." in msg.value
             for msg in at.info
         )
 

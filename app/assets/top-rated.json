@@ -1,0 +1,255 @@
+{
+  "minimum_votes": 500,
+  "prior_votes": 500,
+  "movies": [
+    {
+      "movie_id": 318,
+      "title": "Shawshank Redemption, The (1994)",
+      "genres": [
+        "Drama"
+      ],
+      "release_year": 1994,
+      "rank": 1,
+      "average": 4.5546,
+      "votes": 2227
+    },
+    {
+      "movie_id": 858,
+      "title": "Godfather, The (1972)",
+      "genres": [
+        "Action",
+        "Crime",
+        "Drama"
+      ],
+      "release_year": 1972,
+      "rank": 2,
+      "average": 4.525,
+      "votes": 2223
+    },
+    {
+      "movie_id": 527,
+      "title": "Schindler's List (1993)",
+      "genres": [
+        "Drama",
+        "War"
+      ],
+      "release_year": 1993,
+      "rank": 3,
+      "average": 4.5104,
+      "votes": 2304
+    },
+    {
+      "movie_id": 1198,
+      "title": "Raiders of the Lost Ark (1981)",
+      "genres": [
+        "Action",
+        "Adventure"
+      ],
+      "release_year": 1981,
+      "rank": 4,
+      "average": 4.4777,
+      "votes": 2514
+    },
+    {
+      "movie_id": 260,
+      "title": "Star Wars: Episode IV - A New Hope (1977)",
+      "genres": [
+        "Action",
+        "Adventure",
+        "Fantasy",
+        "Sci-Fi"
+      ],
+      "release_year": 1977,
+      "rank": 5,
+      "average": 4.4537,
+      "votes": 2991
+    },
+    {
+      "movie_id": 50,
+      "title": "Usual Suspects, The (1995)",
+      "genres": [
+        "Crime",
+        "Thriller"
+      ],
+      "release_year": 1995,
+      "rank": 6,
+      "average": 4.5171,
+      "votes": 1783
+    },
+    {
+      "movie_id": 2762,
+      "title": "Sixth Sense, The (1999)",
+      "genres": [
+        "Thriller"
+      ],
+      "release_year": 1999,
+      "rank": 7,
+      "average": 4.4063,
+      "votes": 2459
+    },
+    {
+      "movie_id": 593,
+      "title": "Silence of the Lambs, The (1991)",
+      "genres": [
+        "Drama",
+        "Thriller"
+      ],
+      "release_year": 1991,
+      "rank": 8,
+      "average": 4.3518,
+      "votes": 2578
+    },
+    {
+      "movie_id": 2858,
+      "title": "American Beauty (1999)",
+      "genres": [
+        "Comedy",
+        "Drama"
+      ],
+      "release_year": 1999,
+      "rank": 9,
+      "average": 4.3174,
+      "votes": 3428
+    },
+    {
+      "movie_id": 912,
+      "title": "Casablanca (1942)",
+      "genres": [
+        "Drama",
+        "Romance",
+        "War"
+      ],
+      "release_year": 1942,
+      "rank": 10,
+      "average": 4.4128,
+      "votes": 1669
+    },
+    {
+      "movie_id": 2028,
+      "title": "Saving Private Ryan (1998)",
+      "genres": [
+        "Action",
+        "Drama",
+        "War"
+      ],
+      "release_year": 1998,
+      "rank": 11,
+      "average": 4.3374,
+      "votes": 2653
+    },
+    {
+      "movie_id": 750,
+      "title": "Dr. Strangelove or: How I Learned to Stop Worrying and Love the Bomb (1963)",
+      "genres": [
+        "Sci-Fi",
+        "War"
+      ],
+      "release_year": 1963,
+      "rank": 12,
+      "average": 4.4499,
+      "votes": 1367
+    },
+    {
+      "movie_id": 1193,
+      "title": "One Flew Over the Cuckoo's Nest (1975)",
+      "genres": [
+        "Drama"
+      ],
+      "release_year": 1975,
+      "rank": 13,
+      "average": 4.3907,
+      "votes": 1725
+    },
+    {
+      "movie_id": 2571,
+      "title": "Matrix, The (1999)",
+      "genres": [
+        "Action",
+        "Sci-Fi",
+        "Thriller"
+      ],
+      "release_year": 1999,
+      "rank": 14,
+      "average": 4.3158,
+      "votes": 2590
+    },
+    {
+      "movie_id": 1196,
+      "title": "Star Wars: Episode V - The Empire Strikes Back (1980)",
+      "genres": [
+        "Action",
+        "Adventure",
+        "Drama",
+        "Sci-Fi",
+        "War"
+      ],
+      "release_year": 1980,
+      "rank": 15,
+      "average": 4.293,
+      "votes": 2990
+    },
+    {
+      "movie_id": 904,
+      "title": "Rear Window (1954)",
+      "genres": [
+        "Mystery",
+        "Thriller"
+      ],
+      "release_year": 1954,
+      "rank": 16,
+      "average": 4.4762,
+      "votes": 1050
+    },
+    {
+      "movie_id": 1221,
+      "title": "Godfather: Part II, The (1974)",
+      "genres": [
+        "Action",
+        "Crime",
+        "Drama"
+      ],
+      "release_year": 1974,
+      "rank": 17,
+      "average": 4.3576,
+      "votes": 1692
+    },
+    {
+      "movie_id": 1197,
+      "title": "Princess Bride, The (1987)",
+      "genres": [
+        "Action",
+        "Adventure",
+        "Comedy",
+        "Romance"
+      ],
+      "release_year": 1987,
+      "rank": 18,
+      "average": 4.3037,
+      "votes": 2318
+    },
+    {
+      "movie_id": 1148,
+      "title": "Wrong Trousers, The (1993)",
+      "genres": [
+        "Animation",
+        "Comedy"
+      ],
+      "release_year": 1993,
+      "rank": 19,
+      "average": 4.5079,
+      "votes": 882
+    },
+    {
+      "movie_id": 908,
+      "title": "North by Northwest (1959)",
+      "genres": [
+        "Drama",
+        "Thriller"
+      ],
+      "release_year": 1959,
+      "rank": 20,
+      "average": 4.384,
+      "votes": 1315
+    }
+  ]
+}

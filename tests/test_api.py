@@ -184,6 +184,9 @@ def test_catalog_and_new_user_endpoints(tmp_path, monkeypatch):
         assert rec_data["model_version"] == "movielens-v1"
         assert rec_data["using_fallback"] is False
         assert rec_data["recommendations"]
+        for item in rec_data["recommendations"]:
+            assert item["scoring_method"] == "movie_factors"
+            assert item["training_rating_count"] > 0
         rec_ids = {item["movie_id"] for item in rec_data["recommendations"]}
         assert rec_ids.isdisjoint({10, 30, 40})
         poster_flags = {
