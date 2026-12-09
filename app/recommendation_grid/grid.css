@@ -1,7 +1,7 @@
 .movie-grid { color:var(--st-text-color,inherit); font-family:var(--st-font,system-ui); }
 .movie-grid * { box-sizing:border-box; }
-.movie-card { min-width:0; display:flex; flex-direction:column; }
-.movie-details { display:flex; align-items:flex-start; flex-direction:column; gap:.55rem; padding:.85rem .1rem; }
+.movie-card { min-width:0; display:flex; flex-direction:column; height:100%; }
+.movie-details { display:flex; align-items:flex-start; flex-direction:column; flex:1; gap:.55rem; padding:.85rem .1rem; }
 .movie-details h3,.movie-details p,.shelf h2 { margin:0; }
 .movie-details h3 { font-size:1.04rem; line-height:1.17; letter-spacing:-.025em; }
 .movie-meta,.movie-score span,.movie-details details { font-size:.84rem; }
@@ -18,12 +18,23 @@
 .movie-score strong { font-size:1.3rem; font-variant-numeric:tabular-nums; }
 .movie-details details p { margin:.4rem 0; line-height:1.5; }
 .movie-details summary,.movie-grid button { cursor:pointer; }
-.movie-grid button,.movie-grid select { font:inherit; border-radius:.4rem; border:1px solid currentColor; padding:.4rem .8rem; color:inherit; background:transparent; }
-.movie-details .rate-button,.rating-actions button:first-child { color:#15171a; background:#f4efe4; border-color:#f4efe4; font-weight:650; }
+.movie-grid button { font:inherit; border-radius:.4rem; border:1px solid currentColor; padding:.4rem .8rem; color:inherit; background:transparent; }
 .movie-grid :focus-visible { outline:3px solid #e8ad60; outline-offset:3px; }
-.movie-details form { display:grid; gap:.5rem; }
-.movie-details select { color:CanvasText; background:Canvas; }
-.rating-actions,.rail-controls { display:flex; gap:.5rem; }
+.rail-controls { display:flex; gap:.5rem; }
+.card-rating { display:flex; flex-direction:column; align-items:flex-start; gap:.25rem; width:100%; padding-top:.25rem; }
+.rail .card-rating { margin-top:auto; padding-top:.45rem; }
+.star-rating { display:inline-flex; align-items:center; gap:.08rem; }
+.star-rating .star-button,.star-rating .star-slot { width:1.8rem; height:1.8rem; display:inline-flex; align-items:center; justify-content:center; padding:0; border:0; background:transparent; border-radius:.3rem; color:currentColor; }
+.star-rating .star-button { opacity:.55; cursor:pointer; transition:transform .12s ease,color .12s ease,opacity .12s ease; }
+.star-rating .star-button.is-active { color:#e8ad60; opacity:1; transform:scale(1.1); }
+.star-rating .star-slot { opacity:.32; }
+.star-rating .star-slot.is-filled { color:#e8ad60; opacity:1; }
+.star-rating svg { width:1.25rem; height:1.25rem; display:block; }
+.star-caption { font-size:.78rem; line-height:1.25; min-height:1.25em; opacity:.76; font-variant-numeric:tabular-nums; }
+@media (prefers-reduced-motion: reduce) {
+  .star-rating .star-button { transition:none; }
+  .star-rating .star-button.is-active { transform:none; }
+}
 .feature { overflow:hidden; position:relative; display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); align-items:center;
   border-radius:1rem; color:#fbf6ed; background:radial-gradient(ellipse at 83% 30%,hsl(var(--hue) 30% 31%),transparent 65%),#15161b; }
 .feature .movie-details { grid-column:1; grid-row:1; padding:clamp(1.5rem,4vw,4rem); gap:.85rem; }
@@ -33,7 +44,7 @@
 .shelf header { display:flex; align-items:center; justify-content:space-between; margin:1.4rem 0 .85rem; }
 .shelf h2 { font-size:1.4rem; letter-spacing:-.04em; }
 .rail-controls button { border-radius:50%; width:2.1rem; height:2.1rem; padding:0; font-size:1.3rem; }
-.rail { display:grid; grid-auto-flow:column; grid-auto-columns:max(155px, calc((100% + 1rem) / var(--columns) - 1rem)); gap:1rem; overflow-x:auto; scroll-snap-type:x proximity; scroll-padding-inline:.25rem; padding:.25rem .25rem .8rem; }
+.rail { display:grid; grid-auto-flow:column; grid-auto-columns:max(155px, calc((100% + 1rem) / var(--columns) - 1rem)); gap:1rem; overflow-x:auto; scroll-snap-type:x proximity; scroll-padding-inline:.25rem; padding:.25rem .25rem .8rem; align-items:stretch; }
 .rail-controls button:disabled { opacity:.35; cursor:default; }
 .rail .movie-card { scroll-snap-align:start; }
 @media(max-width:600px) {

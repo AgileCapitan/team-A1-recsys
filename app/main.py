@@ -237,6 +237,7 @@ def persist_new_ratings(
             st.session_state[RATINGS_KEY] = current
             return False
         current[int(movie_id)] = saved
+        st.session_state.pop(f"onboarding_edit_rating:{int(movie_id)}", None)
 
     st.session_state[RATINGS_KEY] = current
     return True
@@ -265,6 +266,7 @@ def persist_rating_updates(
             st.session_state[RATINGS_KEY] = current
             return False
         current[int(movie_id)] = saved
+        st.session_state.pop(f"onboarding_edit_rating:{int(movie_id)}", None)
 
     st.session_state[RATINGS_KEY] = current
     return True
@@ -379,17 +381,15 @@ def render_onboarding(
                     for movie_id in chosen:
                         title = options[movie_id]["title"]
                         with render_poster(options[movie_id], client):
-                            rating = st.selectbox(
-                                title,
-                                options=[1, 2, 3, 4, 5],
-                                index=None,
-                                placeholder="Choose a rating",
+                            st.markdown(f"**{title}**")
+                            selected_star = st.feedback(
+                                "stars",
                                 key=f"onboarding_rating:{batch}:{movie_id}",
                             )
-                        if rating is not None:
+                        if selected_star is not None:
                             new_ratings[movie_id] = {
                                 "title": title,
-                                "rating": rating,
+                                "rating": selected_star + 1,
                             }
 
                     submitted = st.form_submit_button("Save ratings", type="primary")
@@ -432,14 +432,6 @@ def render_metrics(
     genre_column.metric("Favorite genre", genres[0] if genres else "Any genre")
 
 
-def begin_card_rating(movie_id: int, predicted_rating: float) -> None:
-    """Keep the prediction the visitor saw before entering their rating."""
-    st.session_state[PENDING_RATING_KEY] = {
-        "movie_id": movie_id,
-        "predicted_rating": predicted_rating,
-    }
-
-
 def render_card_rating(
     movie: dict[str, Any],
     genres: list[str],
@@ -449,46 +441,29 @@ def render_card_rating(
 ) -> None:
     movie_id = int(movie["movie_id"])
     if movie_id in ratings:
+        saved_rating = int(ratings[movie_id]["rating"])
+        rated_key = f"onboarding_rated_stars:{movie_id}"
+        st.session_state[rated_key] = saved_rating - 1
+        st.feedback("stars", key=rated_key, disabled=True)
+        st.caption(f"Your rating: {saved_rating} / 5")
         return
 
-    st.button(
-        "Rate this movie",
-        key=f"onboarding_rate_button:{movie_id}",
-        on_click=begin_card_rating,
-        args=(movie_id, float(movie["score"])),
-    )
+    rating_key = f"onboarding_actual_rating:{movie_id}"
+    selected_star = st.feedback("stars", key=rating_key)
+    st.caption("Click a star to rate this movie.")
 
-    pending = st.session_state.get(PENDING_RATING_KEY)
-    if pending is None or pending["movie_id"] != movie_id:
+    if selected_star is None:
         return
 
-    with st.form(f"onboarding_card_rating:{movie_id}"):
-        st.caption(
-            f"Prediction before your rating: {pending['predicted_rating']:.2f}. "
-            "Rate this movie if you’ve watched it."
-        )
-        rating = st.selectbox(
-            "Your rating",
-            options=[1, 2, 3, 4, 5],
-            index=None,
-            placeholder="Choose a rating",
-            key=f"onboarding_actual_rating:{movie_id}",
-        )
-        submitted = st.form_submit_button("Save rating", type="primary")
-
-    if submitted:
-        if rating is None:
-            st.warning("Choose a rating from 1 to 5.")
-            return
-
-        entry = {
-            "title": movie["title"],
-            "rating": rating,
-            "predicted_rating": pending["predicted_rating"],
-        }
-        if persist_new_ratings({movie_id: entry}, client=client):
-            st.session_state.pop(PENDING_RATING_KEY, None)
-            st.rerun()
+    entry = {
+        "title": movie["title"],
+        "rating": selected_star + 1,
+        "predicted_rating": float(movie["score"]),
+    }
+    if persist_new_ratings({movie_id: entry}, client=client):
+        st.session_state.pop(rating_key, None)
+        st.session_state.pop(PENDING_RATING_KEY, None)
+        st.rerun()
 
 
 def render_movie_card(
@@ -547,14 +522,17 @@ def render_community_shelf(client, ratings):
             )
         return
 
-    cards = [
-        {
-            **movie,
-            "alternate_poster": alternate_poster(movie),
-            "can_rate": movie["movie_id"] not in ratings,
-        }
-        for movie in movies
-    ]
+    cards = []
+    for movie in movies:
+        movie_id = int(movie["movie_id"])
+        cards.append(
+            {
+                **movie,
+                "alternate_poster": alternate_poster(movie),
+                "user_rating": int(ratings[movie_id]["rating"]) if movie_id in ratings else None,
+                "can_rate": movie_id not in ratings,
+            }
+        )
     result = component(
         key="community_ranking",
         data={"community": True, "movies": cards, "description": description},
@@ -644,6 +622,7 @@ def render_dashboard(
                 "release_year": movie.get("release_year"),
                 "poster": poster,
                 "alternate_poster": alternate_poster(movie),
+                "user_rating": int(ratings[movie_id]["rating"]) if movie_id in ratings else None,
                 "can_rate": movie_id not in ratings,
             }
         )
@@ -721,13 +700,10 @@ def render_my_ratings(
             with rating_col:
                 title = escape(entry["title"], quote=True)
                 st.html(f'<h3 class="diary-title" title="{title}">{title}</h3>')
-                rating = st.selectbox(
-                    entry["title"],
-                    options=[1, 2, 3, 4, 5],
-                    index=entry["rating"] - 1,
-                    key=f"onboarding_edit_rating:{movie_id}",
-                    label_visibility="collapsed",
-                )
+                edit_key = f"onboarding_edit_rating:{movie_id}"
+                st.session_state.setdefault(edit_key, int(entry["rating"]) - 1)
+                selected_star = st.feedback("stars", key=edit_key)
+                rating = int(entry["rating"]) if selected_star is None else selected_star + 1
 
                 predicted = entry.get("predicted_rating")
                 if predicted is not None:

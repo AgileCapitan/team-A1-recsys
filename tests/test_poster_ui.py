@@ -125,16 +125,14 @@ def test_card_keeps_title_and_persists_rating_for_every_poster_state(
         at.session_state[onboarding_auth.RATINGS_KEY] = {}
         at.run()
         assert not at.exception
+        assert not at.selectbox
         assert any("Toy Action (1995)" in heading.value for heading in at.subheader)
         # Credits always has the logo; valid artwork adds a second image.
         # Streamlit 1.67 adds a typed image element; earlier versions expose raw imgs.
         images = at.get("image") or at.get("imgs")
         assert len(images) == (2 if artwork == "matched" else 1)
         assert any("not endorsed or certified by TMDB" in text.value for text in at.markdown)
-        next(button for button in at.button if button.label == "Rate this movie").click().run()
-        # Form values are sent together with submission, as in a browser.
-        at.selectbox[0].select(5)
-        next(button for button in at.button if button.label == "Save rating").click().run()
+        at.feedback[0].set_value(4).run()
         assert not at.exception
 
         _, account = store.login_user("viewer", "fixture-password")
@@ -144,6 +142,9 @@ def test_card_keeps_title_and_persists_rating_for_every_poster_state(
             "rating": 5,
             "predicted_rating": 4.25,
         }
+        assert at.feedback[0].value == 4
+        assert at.feedback[0].proto.disabled is True
+        assert any(cap.value == "Your rating: 5 / 5" for cap in at.caption)
         if artwork == "missing":
             request.assert_not_called()
         else:
