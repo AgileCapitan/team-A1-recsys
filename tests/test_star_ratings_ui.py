@@ -66,10 +66,11 @@ def _patch_api_client(monkeypatch, adapter: _FastAPISessionAdapter) -> None:
     )
 
 
-def test_community_shelf_passes_user_rating_and_ignores_duplicate_trigger(monkeypatch):
+def test_community_shelf_passes_user_rating_and_supports_editing(monkeypatch):
     captured: dict[str, dict] = {}
     trigger_event = {"rating": None}
     saved_calls: list[dict] = []
+    updated_calls: list[dict] = []
 
     def fake_component(*, key, data, on_rating_change):
         captured[key] = data
@@ -109,34 +110,48 @@ def test_community_shelf_passes_user_rating_and_ignores_duplicate_trigger(monkey
         "persist_new_ratings",
         lambda payload, *, client=None: saved_calls.append(payload) or True,
     )
+    monkeypatch.setattr(
+        app_main,
+        "persist_rating_updates",
+        lambda payload, *, client=None: updated_calls.append(payload) or True,
+    )
     rerun = Mock()
     monkeypatch.setattr(app_main.st, "rerun", rerun)
 
     ratings = {10: {"title": "Rated Classic (1994)", "rating": 4}}
 
-    # Duplicate trigger on already-rated movie must be ignored.
-    trigger_event["rating"] = {"movie_id": 10, "rating": 2}
+    # Re-clicking the same rating (4) is a no-op.
+    trigger_event["rating"] = {"movie_id": 10, "rating": 4}
     app_main.render_community_shelf(Mock(base_url="http://backend"), ratings)
 
     cards = {card["movie_id"]: card for card in captured["community_ranking"]["movies"]}
     assert cards[10]["user_rating"] == 4
-    assert cards[10]["can_rate"] is False
+    assert cards[10]["can_rate"] is True
     assert cards[20]["user_rating"] is None
     assert cards[20]["can_rate"] is True
     assert saved_calls == []
+    assert updated_calls == []
     rerun.assert_not_called()
 
-    # Trigger on unrated movie persists rating and reruns.
+    # Clicking a new score (2) on already-rated movie 10 updates the rating and reruns.
+    trigger_event["rating"] = {"movie_id": 10, "rating": 2}
+    app_main.render_community_shelf(Mock(base_url="http://backend"), ratings)
+    assert updated_calls == [{10: {"title": "Rated Classic (1994)", "rating": 2}}]
+    assert saved_calls == []
+    assert rerun.call_count == 1
+
+    # Clicking 5 on unrated movie 20 persists a new rating and reruns.
     trigger_event["rating"] = {"movie_id": 20, "rating": 5}
     app_main.render_community_shelf(Mock(base_url="http://backend"), ratings)
     assert saved_calls == [{20: {"title": "Unrated Gem (1997)", "rating": 5}}]
-    rerun.assert_called_once()
+    assert rerun.call_count == 2
 
 
-def test_dashboard_passes_user_rating_and_persists_star_trigger(monkeypatch):
+def test_dashboard_passes_user_rating_and_persists_or_updates_star_trigger(monkeypatch):
     captured: dict[str, dict] = {}
     trigger_event = {"rating": {"movie_id": 30, "rating": 5}}
     saved_calls: list[dict] = []
+    updated_calls: list[dict] = []
 
     def fake_component(*, key, data, on_rating_change):
         captured[key] = data
@@ -150,6 +165,11 @@ def test_dashboard_passes_user_rating_and_persists_star_trigger(monkeypatch):
         app_main,
         "persist_new_ratings",
         lambda payload, *, client=None: saved_calls.append(payload) or True,
+    )
+    monkeypatch.setattr(
+        app_main,
+        "persist_rating_updates",
+        lambda payload, *, client=None: updated_calls.append(payload) or True,
     )
     monkeypatch.setattr(app_main.st, "sidebar", Mock(__enter__=Mock(), __exit__=Mock()))
     monkeypatch.setattr(app_main.st, "slider", lambda *args, **kwargs: 5)
@@ -178,7 +198,7 @@ def test_dashboard_passes_user_rating_and_persists_star_trigger(monkeypatch):
     }
 
     ratings = {
-        10: {"title": "Already Rated Pick (1999)", "rating": 3},
+        10: {"title": "Already Rated Pick (1999)", "rating": 3, "predicted_rating": 4.1},
         11: {"title": "Two (1995)", "rating": 4},
         12: {"title": "Three (1996)", "rating": 5},
     }
@@ -191,11 +211,20 @@ def test_dashboard_passes_user_rating_and_persists_star_trigger(monkeypatch):
     assert cards[30]["user_rating"] is None
     assert cards[30]["can_rate"] is True
     assert cards[10]["user_rating"] == 3
-    assert cards[10]["can_rate"] is False
+    assert cards[10]["can_rate"] is True
     assert saved_calls == [
         {30: {"title": "Recommended Pick (2001)", "rating": 5, "predicted_rating": 4.4}}
     ]
-    rerun.assert_called_once()
+    assert updated_calls == []
+    assert rerun.call_count == 1
+
+    # Editing an already-rated card updates its score while preserving predicted_rating.
+    trigger_event["rating"] = {"movie_id": 10, "rating": 5}
+    app_main.render_dashboard(client, ["Action"], ratings)
+    assert updated_calls == [
+        {10: {"title": "Already Rated Pick (1999)", "rating": 5, "predicted_rating": 4.1}}
+    ]
+    assert rerun.call_count == 2
 
 
 def _run_onboarding_page() -> None:
@@ -280,10 +309,12 @@ def test_recommendation_grid_css_and_jsx_star_contracts():
     assert ".rail .card-rating" in css
     assert "margin-top:auto" in css
 
-    # Dropdown removal & 5-star accessibility contracts
+    # Dropdown removal & always-editable 5-star accessibility contracts
     assert "<select" not in jsx
     assert 'role="radiogroup"' in jsx
     assert 'role="radio"' in jsx
     assert "user_rating" in jsx
-    assert "star-slot is-filled" in jsx
-    assert "Your rating:" in jsx
+    assert "star-button is-filled" in jsx
+    assert "star-slot" not in jsx
+    assert "star-slot" not in css
+    assert "Your rating for" in jsx

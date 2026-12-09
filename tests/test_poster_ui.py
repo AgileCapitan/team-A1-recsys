@@ -143,8 +143,22 @@ def test_card_keeps_title_and_persists_rating_for_every_poster_state(
             "predicted_rating": 4.25,
         }
         assert at.feedback[0].value == 4
-        assert at.feedback[0].proto.disabled is True
+        assert at.feedback[0].proto.disabled is False
         assert any(cap.value == "Your rating: 5 / 5" for cap in at.caption)
+
+        # Clicking another star on the same card edits the rating directly.
+        at.feedback[0].set_value(2).run()
+        assert not at.exception
+        _, account = store.login_user("viewer", "fixture-password")
+        saved = onboarding_auth.ratings_list_to_map(account["ratings"])
+        assert saved[10] == {
+            "title": movie["title"],
+            "rating": 3,
+            "predicted_rating": 4.25,
+        }
+        assert at.feedback[0].value == 2
+        assert at.feedback[0].proto.disabled is False
+        assert any(cap.value == "Your rating: 3 / 5" for cap in at.caption)
         if artwork == "missing":
             request.assert_not_called()
         else:

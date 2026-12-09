@@ -24,37 +24,19 @@ export function StarRating({ movieId, title, userRating, canRate, onRate }) {
 
   useEffect(() => {
     setHovered(0);
-    setSubmitted(null);
   }, [movieId]);
 
-  const savedRating = userRating ?? submitted;
+  useEffect(() => {
+    setSubmitted(null);
+  }, [movieId, userRating]);
 
-  if (savedRating != null) {
-    return (
-      <div className="card-rating">
-        <div
-          className="star-rating is-rated"
-          role="img"
-          aria-label={`Your rating: ${savedRating} out of 5 stars`}
-          title={`Your rating: ${savedRating} / 5`}
-        >
-          {STAR_VALUES.map((value) => (
-            <span
-              key={value}
-              className={value <= savedRating ? "star-slot is-filled" : "star-slot"}
-            >
-              <StarIcon filled={value <= savedRating} />
-            </span>
-          ))}
-        </div>
-        <span className="star-caption">{`Your rating · ${savedRating} / 5`}</span>
-      </div>
-    );
-  }
+  const currentRating = submitted ?? userRating;
 
-  if (!canRate) {
+  if (!canRate && currentRating == null) {
     return null;
   }
+
+  const activeRating = hovered || currentRating || 0;
 
   function handleKeyDown(event, index) {
     if (event.key === "ArrowRight" || event.key === "ArrowUp") {
@@ -71,6 +53,9 @@ export function StarRating({ movieId, title, userRating, canRate, onRate }) {
   }
 
   function selectRating(value) {
+    if (value === currentRating) {
+      return;
+    }
     setSubmitted(value);
     setHovered(0);
     onRate({ movie_id: movieId, rating: value });
@@ -79,34 +64,57 @@ export function StarRating({ movieId, title, userRating, canRate, onRate }) {
   return (
     <div className="card-rating">
       <div
-        className="star-rating"
+        className={currentRating != null ? "star-rating is-rated" : "star-rating"}
         role="radiogroup"
-        aria-label={`Rate ${title}`}
+        aria-label={
+          currentRating != null
+            ? `Your rating for ${title}: ${currentRating} out of 5 stars`
+            : `Rate ${title}`
+        }
         onMouseLeave={() => setHovered(0)}
       >
-        {STAR_VALUES.map((value, index) => (
-          <button
-            key={value}
-            ref={(node) => {
-              buttonRefs.current[index] = node;
-            }}
-            type="button"
-            role="radio"
-            aria-checked="false"
-            aria-label={`Rate ${value} out of 5 stars`}
-            title={`Rate ${value} / 5`}
-            className={value <= hovered ? "star-button is-active" : "star-button"}
-            onMouseEnter={() => setHovered(value)}
-            onFocus={() => setHovered(value)}
-            onBlur={() => setHovered(0)}
-            onKeyDown={(event) => handleKeyDown(event, index)}
-            onClick={() => selectRating(value)}
-          >
-            <StarIcon filled={value <= hovered} />
-          </button>
-        ))}
+        {STAR_VALUES.map((value, index) => {
+          const isActive = hovered > 0 && value <= hovered;
+          const isFilled = hovered === 0 && currentRating != null && value <= currentRating;
+          const className = isActive
+            ? "star-button is-active"
+            : isFilled
+              ? "star-button is-filled"
+              : "star-button";
+          return (
+            <button
+              key={value}
+              ref={(node) => {
+                buttonRefs.current[index] = node;
+              }}
+              type="button"
+              role="radio"
+              aria-checked={currentRating === value ? "true" : "false"}
+              aria-label={
+                currentRating != null
+                  ? `Change rating to ${value} out of 5 stars`
+                  : `Rate ${value} out of 5 stars`
+              }
+              title={`${value} / 5`}
+              className={className}
+              onMouseEnter={() => setHovered(value)}
+              onFocus={() => setHovered(value)}
+              onBlur={() => setHovered(0)}
+              onKeyDown={(event) => handleKeyDown(event, index)}
+              onClick={() => selectRating(value)}
+            >
+              <StarIcon filled={value <= activeRating} />
+            </button>
+          );
+        })}
       </div>
-      <span className="star-caption">{hovered ? `${hovered} / 5` : "Rate this movie"}</span>
+      <span className="star-caption">
+        {hovered
+          ? `${hovered} / 5`
+          : currentRating != null
+            ? `Your rating · ${currentRating} / 5`
+            : "Rate this movie"}
+      </span>
     </div>
   );
 }
