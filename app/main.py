@@ -238,6 +238,7 @@ def persist_new_ratings(
             return False
         current[int(movie_id)] = saved
         st.session_state.pop(f"onboarding_edit_rating:{int(movie_id)}", None)
+        st.session_state.pop(f"onboarding_actual_rating:{int(movie_id)}", None)
 
     st.session_state[RATINGS_KEY] = current
     return True
@@ -267,9 +268,35 @@ def persist_rating_updates(
             return False
         current[int(movie_id)] = saved
         st.session_state.pop(f"onboarding_edit_rating:{int(movie_id)}", None)
+        st.session_state.pop(f"onboarding_actual_rating:{int(movie_id)}", None)
 
     st.session_state[RATINGS_KEY] = current
     return True
+
+
+def save_or_update_card_rating(
+    movie_id: int,
+    title: str,
+    rating: int,
+    ratings: dict[int, dict[str, Any]],
+    *,
+    predicted_rating: float | None = None,
+    client: RecommenderAPIClient | None = None,
+) -> bool:
+    """Create a new rating or update an existing rating from a card action."""
+    if movie_id in ratings:
+        existing = ratings[movie_id]
+        if int(existing["rating"]) == rating:
+            return False
+        return persist_rating_updates({movie_id: {**existing, "rating": rating}}, client=client)
+
+    entry: dict[str, Any] = {
+        "title": title,
+        "rating": rating,
+    }
+    if predicted_rating is not None:
+        entry["predicted_rating"] = predicted_rating
+    return persist_new_ratings({movie_id: entry}, client=client)
 
 
 def delete_saved_rating(
@@ -286,6 +313,7 @@ def delete_saved_rating(
 
     st.session_state[RATINGS_KEY] = remaining
     st.session_state.pop(f"onboarding_edit_rating:{movie_id}", None)
+    st.session_state.pop(f"onboarding_actual_rating:{movie_id}", None)
     st.session_state.pop(PENDING_RATING_KEY, None)
     return True
 
@@ -440,28 +468,40 @@ def render_card_rating(
     client: RecommenderAPIClient | None = None,
 ) -> None:
     movie_id = int(movie["movie_id"])
+    rating_key = f"onboarding_actual_rating:{movie_id}"
+
     if movie_id in ratings:
         saved_rating = int(ratings[movie_id]["rating"])
-        rated_key = f"onboarding_rated_stars:{movie_id}"
-        st.session_state[rated_key] = saved_rating - 1
-        st.feedback("stars", key=rated_key, disabled=True)
+        st.session_state.setdefault(rating_key, saved_rating - 1)
+        selected_star = st.feedback("stars", key=rating_key)
         st.caption(f"Your rating: {saved_rating} / 5")
+        if selected_star is not None and selected_star + 1 != saved_rating:
+            if save_or_update_card_rating(
+                movie_id,
+                movie["title"],
+                selected_star + 1,
+                ratings,
+                predicted_rating=float(movie["score"]),
+                client=client,
+            ):
+                st.session_state.pop(PENDING_RATING_KEY, None)
+                st.rerun()
         return
 
-    rating_key = f"onboarding_actual_rating:{movie_id}"
     selected_star = st.feedback("stars", key=rating_key)
     st.caption("Click a star to rate this movie.")
 
     if selected_star is None:
         return
 
-    entry = {
-        "title": movie["title"],
-        "rating": selected_star + 1,
-        "predicted_rating": float(movie["score"]),
-    }
-    if persist_new_ratings({movie_id: entry}, client=client):
-        st.session_state.pop(rating_key, None)
+    if save_or_update_card_rating(
+        movie_id,
+        movie["title"],
+        selected_star + 1,
+        ratings,
+        predicted_rating=float(movie["score"]),
+        client=client,
+    ):
         st.session_state.pop(PENDING_RATING_KEY, None)
         st.rerun()
 
@@ -530,7 +570,7 @@ def render_community_shelf(client, ratings):
                 **movie,
                 "alternate_poster": alternate_poster(movie),
                 "user_rating": int(ratings[movie_id]["rating"]) if movie_id in ratings else None,
-                "can_rate": movie_id not in ratings,
+                "can_rate": True,
             }
         )
     result = component(
@@ -542,12 +582,10 @@ def render_community_shelf(client, ratings):
     if not isinstance(event, dict):
         return
     mid, value = event.get("movie_id"), event.get("rating")
-    if type(mid) is not int or mid in ratings or type(value) is not int or not 1 <= value <= 5:
+    if type(mid) is not int or type(value) is not int or not 1 <= value <= 5:
         return
     movie = next((item for item in movies if item["movie_id"] == mid), None)
-    if movie and persist_new_ratings(
-        {mid: {"title": movie["title"], "rating": value}}, client=client
-    ):
+    if movie and save_or_update_card_rating(mid, movie["title"], value, ratings, client=client):
         st.rerun()
 
 
@@ -623,7 +661,7 @@ def render_dashboard(
                 "poster": poster,
                 "alternate_poster": alternate_poster(movie),
                 "user_rating": int(ratings[movie_id]["rating"]) if movie_id in ratings else None,
-                "can_rate": movie_id not in ratings,
+                "can_rate": True,
             }
         )
 
@@ -646,15 +684,17 @@ def render_dashboard(
     if type(movie_id) is not int or type(rating) is not int or not 1 <= rating <= 5:
         return
     movie = movies_by_id.get(movie_id)
-    if movie is None or movie_id in ratings:
+    if movie is None:
         return
 
-    entry = {
-        "title": movie["title"],
-        "rating": rating,
-        "predicted_rating": float(movie["score"]),
-    }
-    if persist_new_ratings({movie_id: entry}, client=client):
+    if save_or_update_card_rating(
+        movie_id,
+        movie["title"],
+        rating,
+        ratings,
+        predicted_rating=float(movie["score"]),
+        client=client,
+    ):
         st.rerun()
 
 
