@@ -1,19 +1,119 @@
 import React, { useEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 
-function MovieCard({ movie, onRate, featured = false }) {
-  const [editing, setEditing] = useState(false);
-  const [rating, setRating] = useState("");
+const STAR_VALUES = [1, 2, 3, 4, 5];
+
+function StarIcon({ filled }) {
+  return (
+    <svg viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"
+        fill={filled ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="1.75"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+export function StarRating({ movieId, title, userRating, canRate, onRate }) {
+  const [hovered, setHovered] = useState(0);
+  const [submitted, setSubmitted] = useState(null);
+  const buttonRefs = useRef([]);
+
+  useEffect(() => {
+    setHovered(0);
+    setSubmitted(null);
+  }, [movieId]);
+
+  const savedRating = userRating ?? submitted;
+
+  if (savedRating != null) {
+    return (
+      <div className="card-rating">
+        <div
+          className="star-rating is-rated"
+          role="img"
+          aria-label={`Your rating: ${savedRating} out of 5 stars`}
+          title={`Your rating: ${savedRating} / 5`}
+        >
+          {STAR_VALUES.map((value) => (
+            <span
+              key={value}
+              className={value <= savedRating ? "star-slot is-filled" : "star-slot"}
+            >
+              <StarIcon filled={value <= savedRating} />
+            </span>
+          ))}
+        </div>
+        <span className="star-caption">{`Your rating · ${savedRating} / 5`}</span>
+      </div>
+    );
+  }
+
+  if (!canRate) {
+    return null;
+  }
+
+  function handleKeyDown(event, index) {
+    if (event.key === "ArrowRight" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const nextIndex = (index + 1) % STAR_VALUES.length;
+      setHovered(STAR_VALUES[nextIndex]);
+      buttonRefs.current[nextIndex]?.focus();
+    } else if (event.key === "ArrowLeft" || event.key === "ArrowDown") {
+      event.preventDefault();
+      const prevIndex = (index + STAR_VALUES.length - 1) % STAR_VALUES.length;
+      setHovered(STAR_VALUES[prevIndex]);
+      buttonRefs.current[prevIndex]?.focus();
+    }
+  }
+
+  function selectRating(value) {
+    setSubmitted(value);
+    setHovered(0);
+    onRate({ movie_id: movieId, rating: value });
+  }
+
+  return (
+    <div className="card-rating">
+      <div
+        className="star-rating"
+        role="radiogroup"
+        aria-label={`Rate ${title}`}
+        onMouseLeave={() => setHovered(0)}
+      >
+        {STAR_VALUES.map((value, index) => (
+          <button
+            key={value}
+            ref={(node) => {
+              buttonRefs.current[index] = node;
+            }}
+            type="button"
+            role="radio"
+            aria-checked="false"
+            aria-label={`Rate ${value} out of 5 stars`}
+            title={`Rate ${value} / 5`}
+            className={value <= hovered ? "star-button is-active" : "star-button"}
+            onMouseEnter={() => setHovered(value)}
+            onFocus={() => setHovered(value)}
+            onBlur={() => setHovered(0)}
+            onKeyDown={(event) => handleKeyDown(event, index)}
+            onClick={() => selectRating(value)}
+          >
+            <StarIcon filled={value <= hovered} />
+          </button>
+        ))}
+      </div>
+      <span className="star-caption">{hovered ? `${hovered} / 5` : "Rate this movie"}</span>
+    </div>
+  );
+}
+
+export function MovieCard({ movie, onRate, featured = false }) {
   const [failedSources, setFailedSources] = useState([]);
   const poster = [movie.poster, movie.alternate_poster].find(url => url && !failedSources.includes(url));
-
-  function submit(event) {
-    event.preventDefault();
-    if (!rating) return;
-    onRate({ movie_id: movie.movie_id, rating: Number(rating) });
-    setEditing(false);
-    setRating("");
-  }
 
   return (
     <article className={featured ? "movie-card feature" : "movie-card"} style={{"--hue": (movie.movie_id * 47) % 360}}>
@@ -41,27 +141,19 @@ function MovieCard({ movie, onRate, featured = false }) {
           )}
         </details>
         </>}
-        {movie.can_rate && (
-          editing
-            ? <form onSubmit={submit}>
-                <label htmlFor={`rating-${movie.movie_id}`}>Your rating</label>
-                <select id={`rating-${movie.movie_id}`} value={rating} onChange={(event) => setRating(event.target.value)} required>
-                  <option value="">Choose 1 to 5</option>
-                  {[1, 2, 3, 4, 5].map((value) => <option key={value} value={value}>{value} / 5</option>)}
-                </select>
-                <div className="rating-actions">
-                  <button type="submit">Save rating</button>
-                  <button type="button" className="secondary" onClick={() => setEditing(false)}>Cancel</button>
-                </div>
-              </form>
-            : <button type="button" className="rate-button" onClick={() => setEditing(true)}>Rate this movie</button>
-        )}
+        <StarRating
+          movieId={movie.movie_id}
+          title={movie.title}
+          userRating={movie.user_rating}
+          canRate={movie.can_rate}
+          onRate={onRate}
+        />
       </div>
     </article>
   );
 }
 
-function Shelf({ title, movies, onRate, description }) {
+export function Shelf({ title, movies, onRate, description }) {
   const rail = useRef(null);
   const [edges, setEdges] = useState({ back: false, forward: false });
   useEffect(() => {

@@ -194,9 +194,18 @@ def test_render_my_ratings_ui_edit_delete_flow_and_under_min_handling(tmp_path, 
         at.run()
 
         assert not at.exception
-        # Update movie 20 rating via UI -> PUT /ratings/20.
-        edit_20 = next(box for box in at.selectbox if box.key == "onboarding_edit_rating:20")
-        edit_20.select(2)
+        assert not at.selectbox
+        # Update movie 20 rating via 5-star feedback -> PUT /ratings/20.
+        edit_20 = next(fb for fb in at.feedback if fb.key == "onboarding_edit_rating:20")
+        assert edit_20.value == 3
+        edit_20.set_value(1)
+        next(btn for btn in at.button if btn.key == "onboarding_save_edits").click().run()
+        assert not at.exception
+        assert _load_saved_ratings(store, "alice", "alice-secret-password")[20]["rating"] == 2
+
+        # Clearing a star safely preserves the saved rating on save.
+        edit_20 = next(fb for fb in at.feedback if fb.key == "onboarding_edit_rating:20")
+        edit_20.set_value(None)
         next(btn for btn in at.button if btn.key == "onboarding_save_edits").click().run()
         assert not at.exception
         assert _load_saved_ratings(store, "alice", "alice-secret-password")[20]["rating"] == 2
