@@ -4,9 +4,10 @@
 .movie-details { display:flex; align-items:flex-start; flex-direction:column; flex:1; gap:.55rem; padding:.85rem .1rem; }
 .movie-details h3,.movie-details p,.shelf h2 { margin:0; }
 .movie-details h3 { font-size:1.04rem; line-height:1.17; letter-spacing:-.025em; }
-.movie-meta,.movie-score span,.movie-details details,.movie-credits,.movie-overview { font-size:.84rem; }
+.movie-meta,.movie-score span,.movie-details details,.movie-credits,.movie-overview,.movie-streaming { font-size:.84rem; }
 .movie-meta,.movie-score span { opacity:.82; }
-.movie-credits { font-size:.8rem; line-height:1.4; opacity:.88; }
+.movie-credits,.movie-streaming { font-size:.8rem; line-height:1.4; opacity:.88; }
+.movie-streaming a { color:inherit; text-decoration:underline; text-underline-offset:2px; }
 .movie-overview { font-size:.88rem; line-height:1.5; opacity:.88; max-width:60ch; }
 .movie-synopsis p { margin:.35rem 0 0; line-height:1.45; opacity:.88; }
 .movie-art { position:relative; overflow:hidden; border-radius:.55rem; aspect-ratio:2/3; background:#15191e; width:100%; }

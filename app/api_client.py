@@ -123,6 +123,18 @@ class RecommenderAPIClient:
             require_auth=True,
         ).json()
 
+    def update_streaming_preferences(
+        self,
+        region: str,
+        providers: list[str],
+    ) -> dict[str, Any]:
+        return self._request(
+            "PUT",
+            "/auth/me/streaming",
+            json={"region": region, "providers": list(providers)},
+            require_auth=True,
+        ).json()
+
     def get_my_ratings(self) -> dict[str, Any]:
         return self._request("GET", "/ratings/me", require_auth=True).json()
 
@@ -181,10 +193,16 @@ class RecommenderAPIClient:
         self,
         top_k: int = 5,
         genres: list[str] | None = None,
+        region: str | None = None,
+        providers: list[str] | None = None,
     ) -> dict[str, Any]:
         params: list[tuple[str, Any]] = [("top_k", int(top_k))]
         if genres:
             params.extend(("genres", genre) for genre in genres)
+        if region is not None:
+            params.append(("region", region))
+        if providers is not None:
+            params.extend(("providers", provider) for provider in providers)
         return self._request(
             "GET",
             "/recommend/me",
@@ -215,8 +233,20 @@ class RecommenderAPIClient:
             params={"q": query.strip(), "limit": int(limit)},
         ).json()
 
-    def get_catalog_movies(self, movie_ids: list[int]) -> dict[str, Any]:
-        params = [("movie_ids", int(movie_id)) for movie_id in movie_ids]
+    def get_providers(self, region: str = "DE") -> dict[str, Any]:
+        return self._request(
+            "GET",
+            "/catalog/providers",
+            params={"region": region},
+        ).json()
+
+    def get_catalog_movies(
+        self,
+        movie_ids: list[int],
+        region: str = "DE",
+    ) -> dict[str, Any]:
+        params: list[tuple[str, Any]] = [("movie_ids", int(movie_id)) for movie_id in movie_ids]
+        params.append(("region", region))
         return self._request("GET", "/catalog/movies", params=params).json()
 
     def recommend_new_user(
@@ -224,12 +254,18 @@ class RecommenderAPIClient:
         genres: list[str],
         ratings: dict[int, int],
         top_k: int = 5,
+        region: str | None = None,
+        providers: list[str] | None = None,
     ) -> dict[str, Any]:
-        payload = {
+        payload: dict[str, Any] = {
             "genres": list(genres),
             "ratings": {str(int(movie_id)): int(rating) for movie_id, rating in ratings.items()},
             "top_k": int(top_k),
         }
+        if region is not None:
+            payload["region"] = region
+        if providers is not None:
+            payload["providers"] = list(providers)
         return self._request("POST", "/recommend/new-user", json=payload).json()
 
     def get_poster_bytes(self, movie_id: int, poster_url: str | None = None) -> bytes | None:

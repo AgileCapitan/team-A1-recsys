@@ -25,6 +25,7 @@ from api.schemas import (
     CatalogGenresResponse,
     CatalogMovie,
     CatalogOptionsResponse,
+    CatalogProvidersResponse,
     CatalogSearchResponse,
     GenresResponse,
     GenresUpdateRequest,
@@ -38,12 +39,23 @@ from api.schemas import (
     RecommendationRequest,
     RecommendationResponse,
     SavedRating,
+    StreamingPreferencesResponse,
+    StreamingPreferencesUpdateRequest,
     UserProfileResponse,
+    WatchProvidersInfo,
 )
 from src.serving.catalog_additions import load_addition_poster_urls
 from src.serving.movie_metadata import load_movie_metadata
 from src.serving.posters import load_poster_urls
 from src.serving.predictor import BasePredictor, ModelPredictor, create_predictor
+from src.serving.watch_providers import (
+    DEFAULT_REGION,
+    SUPPORTED_REGIONS,
+    format_movie_watch_providers,
+    list_region_providers,
+    load_watch_providers,
+    normalize_region,
+)
 
 DEFAULT_POSTERS_DIR = "artifacts/posters"
 
@@ -66,6 +78,7 @@ def _build_predictor_from_env() -> BasePredictor:
         allow_fallback=_parse_bool_env("ALLOW_FALLBACK_PREDICTOR", True),
         additions_path=os.getenv("CATALOG_ADDITIONS_PATH"),
         metadata_path=os.getenv("CATALOG_METADATA_PATH"),
+        watch_providers_path=os.getenv("WATCH_PROVIDERS_PATH"),
     )
 
 
@@ -111,8 +124,40 @@ def _metadata_fields(movie_id: int, predictor: BasePredictor | None = None) -> d
     }
 
 
+def _resolve_region(raw_region: str | None) -> str:
+    try:
+        return normalize_region(raw_region)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+
+
+def _watch_provider_field(
+    movie_id: int,
+    *,
+    region: str = DEFAULT_REGION,
+    predictor: BasePredictor | None = None,
+) -> dict[str, Any]:
+    info: dict[str, Any] | None = None
+    if predictor is not None and hasattr(predictor, "get_watch_providers"):
+        info = predictor.get_watch_providers(movie_id, region=region)
+    if info is None and not hasattr(predictor, "get_watch_providers"):
+        catalog = Path(os.getenv("CATALOG_PATH", "artifacts/movie-catalog.csv"))
+        providers_path = Path(
+            os.getenv("WATCH_PROVIDERS_PATH", str(catalog.with_name("watch-providers.json")))
+        )
+        regions = load_watch_providers(providers_path).get(movie_id)
+        info = format_movie_watch_providers(regions, region=region)
+    return {"watch_providers": WatchProvidersInfo(**info) if info else None}
+
+
 def _to_movie_recommendation(
-    rec: dict, predictor: BasePredictor | None = None
+    rec: dict,
+    predictor: BasePredictor | None = None,
+    *,
+    region: str = DEFAULT_REGION,
 ) -> MovieRecommendation:
     movie_id = int(rec["movie_id"])
     return MovieRecommendation(
@@ -126,6 +171,7 @@ def _to_movie_recommendation(
         is_new_release=bool(rec.get("is_new_release", False)),
         **_poster_fields(movie_id, predictor=predictor),
         **_metadata_fields(movie_id, predictor=predictor),
+        **_watch_provider_field(movie_id, region=region, predictor=predictor),
     )
 
 
@@ -366,6 +412,33 @@ def update_my_genres(
     return GenresResponse(genres=genres)
 
 
+@app.put(
+    "/auth/me/streaming",
+    response_model=StreamingPreferencesResponse,
+    tags=["Auth"],
+    summary="Update the authenticated user's streaming region and subscriptions",
+)
+def update_my_streaming(
+    request: StreamingPreferencesUpdateRequest,
+    current_user: dict[str, Any] = Depends(get_current_user),
+    store: UserStore = Depends(get_user_store),
+):
+    try:
+        region, providers = store.update_streaming_preferences(
+            current_user["id"],
+            request.region,
+            request.providers,
+        )
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise _db_unavailable(exc) from exc
+    return StreamingPreferencesResponse(region=region, providers=providers)
+
+
 @app.get(
     "/ratings/me",
     response_model=RatingsListResponse,
@@ -474,6 +547,7 @@ def recommend(
     predictor: BasePredictor = Depends(get_predictor),
     current_user: dict[str, Any] | None = Depends(get_optional_current_user),
 ):
+    resolved_region = _resolve_region(request.region)
     watched_ids = (
         {int(item["movie_id"]) for item in current_user["ratings"]}
         if current_user is not None
@@ -481,24 +555,24 @@ def recommend(
     )
     fetch_k = request.top_k + len(watched_ids) if watched_ids else request.top_k
 
+    predict_kwargs: dict[str, Any] = {"user_id": request.user_id, "top_k": fetch_k}
+    if request.genres:
+        predict_kwargs["genres"] = request.genres
+    if request.region is not None or request.providers:
+        predict_kwargs["region"] = resolved_region
+        predict_kwargs["providers"] = request.providers
+
     try:
-        if request.genres:
+        try:
+            recommendations_raw = predictor.predict(**predict_kwargs)
+        except TypeError:
+            predict_kwargs.pop("region", None)
+            predict_kwargs.pop("providers", None)
             try:
-                recommendations_raw = predictor.predict(
-                    user_id=request.user_id,
-                    top_k=fetch_k,
-                    genres=request.genres,
-                )
+                recommendations_raw = predictor.predict(**predict_kwargs)
             except TypeError:
-                recommendations_raw = predictor.predict(
-                    user_id=request.user_id,
-                    top_k=fetch_k,
-                )
-        else:
-            recommendations_raw = predictor.predict(
-                user_id=request.user_id,
-                top_k=fetch_k,
-            )
+                predict_kwargs.pop("genres", None)
+                recommendations_raw = predictor.predict(**predict_kwargs)
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -516,7 +590,8 @@ def recommend(
         ][: request.top_k]
 
     recommendations = [
-        _to_movie_recommendation(rec, predictor=predictor) for rec in recommendations_raw
+        _to_movie_recommendation(rec, predictor=predictor, region=resolved_region)
+        for rec in recommendations_raw
     ]
     return RecommendationResponse(
         user_id=request.user_id,
@@ -543,11 +618,27 @@ def recommend_for_me(
         default=None,
         description="Optional genre override; defaults to the user's saved genres.",
     ),
+    region: str | None = Query(
+        default=None,
+        description="Optional ISO region override; defaults to the user's saved region (or DE).",
+    ),
+    providers: list[str] | None = Query(
+        default=None,
+        description="Optional streaming providers override; defaults to the user's saved subscriptions.",
+    ),
     current_user: dict[str, Any] = Depends(get_current_user),
     predictor: BasePredictor = Depends(get_predictor),
 ):
     model_predictor = _require_catalog_predictor(predictor)
+    resolved_region = _resolve_region(
+        region if region is not None else current_user.get("streaming_region", DEFAULT_REGION)
+    )
     selected_genres = list(genres) if genres else list(current_user["genres"])
+    selected_providers = (
+        list(providers)
+        if providers is not None
+        else list(current_user.get("streaming_providers", []))
+    )
     saved_ratings = {int(item["movie_id"]): int(item["rating"]) for item in current_user["ratings"]}
 
     try:
@@ -555,6 +646,8 @@ def recommend_for_me(
             genres=selected_genres,
             ratings=saved_ratings,
             top_k=top_k,
+            region=resolved_region,
+            providers=selected_providers,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -564,7 +657,8 @@ def recommend_for_me(
 
     return NewUserRecommendationResponse(
         recommendations=[
-            _to_movie_recommendation(rec, predictor=model_predictor) for rec in recommendations_raw
+            _to_movie_recommendation(rec, predictor=model_predictor, region=resolved_region)
+            for rec in recommendations_raw
         ],
         model_version=model_predictor.model_version,
         using_fallback=False,
@@ -585,10 +679,20 @@ def recommend_get(
     ),
     top_k: int = Query(10, ge=1, le=100, description="Number of recommendations to return (1-100)"),
     genres: list[str] | None = Query(default=None, description="Optional genre filter"),
+    region: str | None = Query(default=None, description="Optional ISO region code (default DE)"),
+    providers: list[str] | None = Query(
+        default=None, description="Optional streaming subscription filter"
+    ),
     predictor: BasePredictor = Depends(get_predictor),
     current_user: dict[str, Any] | None = Depends(get_optional_current_user),
 ):
-    request = RecommendationRequest(user_id=user_id, top_k=top_k, genres=genres)
+    request = RecommendationRequest(
+        user_id=user_id,
+        top_k=top_k,
+        genres=genres,
+        region=region,
+        providers=providers,
+    )
     return recommend(request=request, predictor=predictor, current_user=current_user)
 
 
@@ -616,8 +720,10 @@ def catalog_genres(predictor: BasePredictor = Depends(get_predictor)):
 def catalog_options(
     genres: list[str] = Query(..., min_length=1, description="Selected genres"),
     per_genre: int = Query(25, ge=1, le=5000, description="Maximum movies per genre"),
+    region: str = Query(DEFAULT_REGION, description="ISO region code for watch providers"),
     predictor: BasePredictor = Depends(get_predictor),
 ):
+    resolved_region = _resolve_region(region)
     model_predictor = _require_catalog_predictor(predictor)
     try:
         movies = model_predictor.rating_options(genres=genres, per_genre=per_genre)
@@ -633,10 +739,42 @@ def catalog_options(
                 **movie,
                 **_poster_fields(int(movie["movie_id"]), predictor=model_predictor),
                 **_metadata_fields(int(movie["movie_id"]), predictor=model_predictor),
+                **_watch_provider_field(
+                    int(movie["movie_id"]), region=resolved_region, predictor=model_predictor
+                ),
             )
             for movie in movies
         ],
         model_version=model_predictor.model_version,
+    )
+
+
+@app.get(
+    "/catalog/providers",
+    response_model=CatalogProvidersResponse,
+    tags=["Catalog"],
+    summary="List available streaming subscription providers for a region",
+)
+def catalog_providers(
+    region: str = Query(DEFAULT_REGION, description="ISO-3166-1 alpha-2 region code (e.g. DE, US)"),
+    predictor: BasePredictor = Depends(get_predictor),
+):
+    resolved_region = _resolve_region(region)
+    if hasattr(predictor, "list_providers"):
+        providers = predictor.list_providers(region=resolved_region)
+    else:
+        catalog = Path(os.getenv("CATALOG_PATH", "artifacts/movie-catalog.csv"))
+        providers_path = Path(
+            os.getenv("WATCH_PROVIDERS_PATH", str(catalog.with_name("watch-providers.json")))
+        )
+        providers = list_region_providers(
+            load_watch_providers(providers_path), region=resolved_region
+        )
+    return CatalogProvidersResponse(
+        region=resolved_region,
+        providers=providers,
+        supported_regions=list(SUPPORTED_REGIONS),
+        model_version=getattr(predictor, "model_version", "unknown"),
     )
 
 
@@ -654,8 +792,10 @@ def catalog_search(
         description="Search text matching title, director, actor, genre, keyword, or release year.",
     ),
     limit: int = Query(20, ge=1, le=100, description="Maximum number of results (1-100)"),
+    region: str = Query(DEFAULT_REGION, description="ISO region code for watch providers"),
     predictor: BasePredictor = Depends(get_predictor),
 ):
+    resolved_region = _resolve_region(region)
     model_predictor = _require_catalog_predictor(predictor)
     clean_query = q.strip()
     if not clean_query:
@@ -672,6 +812,9 @@ def catalog_search(
                 **movie,
                 **_poster_fields(int(movie["movie_id"]), predictor=model_predictor),
                 **_metadata_fields(int(movie["movie_id"]), predictor=model_predictor),
+                **_watch_provider_field(
+                    int(movie["movie_id"]), region=resolved_region, predictor=model_predictor
+                ),
             )
             for movie in movies
         ],
@@ -692,8 +835,10 @@ def catalog_movies(
         max_length=100,
         description="Movie IDs to enrich with catalog metadata and posters.",
     ),
+    region: str = Query(DEFAULT_REGION, description="ISO region code for watch providers"),
     predictor: BasePredictor = Depends(get_predictor),
 ):
+    resolved_region = _resolve_region(region)
     if any(mid <= 0 for mid in movie_ids):
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
@@ -726,6 +871,7 @@ def catalog_movies(
                 **base_movie,
                 **_poster_fields(movie_id, predictor=predictor),
                 **_metadata_fields(movie_id, predictor=predictor),
+                **_watch_provider_field(movie_id, region=resolved_region, predictor=predictor),
             )
         )
 
@@ -745,12 +891,15 @@ def recommend_new_user(
     request: NewUserRecommendationRequest,
     predictor: BasePredictor = Depends(get_predictor),
 ):
+    resolved_region = _resolve_region(request.region)
     model_predictor = _require_catalog_predictor(predictor)
     try:
         recommendations_raw = model_predictor.recommend_new_user(
             genres=request.genres,
             ratings=request.ratings,
             top_k=request.top_k,
+            region=resolved_region,
+            providers=request.providers,
         )
     except ValueError as exc:
         raise HTTPException(
@@ -760,7 +909,8 @@ def recommend_new_user(
 
     return NewUserRecommendationResponse(
         recommendations=[
-            _to_movie_recommendation(rec, predictor=model_predictor) for rec in recommendations_raw
+            _to_movie_recommendation(rec, predictor=model_predictor, region=resolved_region)
+            for rec in recommendations_raw
         ],
         model_version=model_predictor.model_version,
         using_fallback=False,

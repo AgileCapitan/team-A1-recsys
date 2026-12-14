@@ -235,6 +235,7 @@ class NewUserRecommender:
         top_k: int = 5,
         *,
         max_cold_start_slots: int | None = None,
+        allowed_movie_ids: set[int] | None = None,
     ) -> list[dict[str, Any]]:
         selected_genres = set(genres)
         if not selected_genres or selected_genres.difference(self.genres):
@@ -271,12 +272,15 @@ class NewUserRecommender:
             for movie_id, score in zip(model.movie_ids, trained_scores, strict=True)
             if movie_id not in ratings
             and not selected_genres.isdisjoint(self.catalog[movie_id]["genres"])
+            and (allowed_movie_ids is None or int(movie_id) in allowed_movie_ids)
         ]
         trained_candidates.sort(key=lambda item: (-item[1], item[0]))
 
         cold_candidates: list[tuple[int, float, int, float]] = []
         for movie_id in self.cold_start_ids:
             if movie_id in ratings:
+                continue
+            if allowed_movie_ids is not None and int(movie_id) not in allowed_movie_ids:
                 continue
             meta = self.catalog[movie_id]
             if selected_genres.isdisjoint(meta["genres"]):

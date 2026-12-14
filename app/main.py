@@ -18,11 +18,14 @@ try:
         AUTH_TOKEN_KEY,
         GENRES_KEY,
         RATINGS_KEY,
+        STREAMING_PROVIDERS_KEY,
+        STREAMING_REGION_KEY,
         delete_rating,
         get_api_client,
         render_auth_gate,
         save_genres,
         save_rating,
+        save_streaming_preferences,
         sign_out,
         update_rating,
     )
@@ -32,11 +35,14 @@ except ModuleNotFoundError:  # When launched directly from app/
         AUTH_TOKEN_KEY,
         GENRES_KEY,
         RATINGS_KEY,
+        STREAMING_PROVIDERS_KEY,
+        STREAMING_REGION_KEY,
         delete_rating,
         get_api_client,
         render_auth_gate,
         save_genres,
         save_rating,
+        save_streaming_preferences,
         sign_out,
         update_rating,
     )
@@ -44,6 +50,8 @@ except ModuleNotFoundError:  # When launched directly from app/
 BACKEND_URL = os.getenv("API_URL", "http://localhost:8000")
 MIN_RATINGS = 3
 RATINGS_PER_BATCH = 10
+SUPPORTED_REGIONS = ("DE", "AT", "CH", "US", "GB", "FR", "ES")
+DEFAULT_REGION = "DE"
 
 PAGE_KEY = "onboarding_page"
 NEXT_PAGE_KEY = "onboarding_next_page"
@@ -51,6 +59,8 @@ GENRE_INPUT_KEY = "onboarding_genre_input"
 LIMIT_KEY = "onboarding_recommendation_limit"
 PENDING_RATING_KEY = "onboarding_pending_rating"
 SEARCH_QUERY_KEY = "onboarding_search_query"
+REGION_INPUT_KEY = "onboarding_region_input"
+PROVIDERS_INPUT_KEY = "onboarding_providers_input"
 PAGES = ("Recommendations", "Rate Movies", "My Ratings")
 GRID_ASSETS = Path(__file__).parent / "recommendation_grid"
 SCORING_EXPLANATIONS = {
@@ -189,6 +199,10 @@ def render_credits() -> None:
             "Poster sources: [TMDB](https://www.themoviedb.org) and MetaHub. "
             "Alternate posters use MovieLens-to-IMDb identifiers."
         )
+        st.markdown(
+            "Streaming availability data provided by "
+            "[JustWatch](https://www.justwatch.com) via TMDB."
+        )
 
 
 def go_to(page: str) -> None:
@@ -215,6 +229,23 @@ def persist_genres(
         return False
 
     st.session_state[GENRES_KEY] = saved
+    return True
+
+
+def persist_streaming_preferences(
+    region: str,
+    providers: list[str],
+    *,
+    client: RecommenderAPIClient | None = None,
+) -> bool:
+    try:
+        saved_region, saved_providers = save_streaming_preferences(region, providers, client=client)
+    except APIError as error:
+        _handle_api_error(error, "Your streaming preferences couldn’t be saved. Please try again.")
+        return False
+
+    st.session_state[STREAMING_REGION_KEY] = saved_region
+    st.session_state[STREAMING_PROVIDERS_KEY] = saved_providers
     return True
 
 
@@ -337,8 +368,44 @@ def catalog_for_rating(base_url: str, version: str, genres: tuple[str, ...], _cl
     return _client.get_rating_options(genres=list(genres), per_genre=5000)["movies"]
 
 
+def render_watch_providers(movie: dict[str, Any]) -> None:
+    """Render regional streaming availability and TMDB/JustWatch link when present."""
+    wp = movie.get("watch_providers")
+    if not isinstance(wp, dict):
+        return
+    stream_names: list[str] = []
+    seen_stream: set[str] = set()
+    for bucket in ("flatrate", "free"):
+        for name in wp.get(bucket) or []:
+            cleaned = str(name).strip()
+            if cleaned and cleaned.casefold() not in seen_stream:
+                seen_stream.add(cleaned.casefold())
+                stream_names.append(cleaned)
+
+    rent_buy_names: list[str] = []
+    seen_rb: set[str] = set(seen_stream)
+    for bucket in ("rent", "buy"):
+        for name in wp.get(bucket) or []:
+            cleaned = str(name).strip()
+            if cleaned and cleaned.casefold() not in seen_rb:
+                seen_rb.add(cleaned.casefold())
+                rent_buy_names.append(cleaned)
+
+    parts: list[str] = []
+    if stream_names:
+        parts.append(f"**Stream on:** {', '.join(stream_names[:5])}")
+    if rent_buy_names:
+        parts.append(f"**Rent/Buy:** {', '.join(rent_buy_names[:4])}")
+    raw_link = wp.get("link")
+    if isinstance(raw_link, str) and raw_link.startswith("https://www.themoviedb.org/movie/"):
+        parts.append(f"[Watch options]({raw_link})")
+
+    if parts:
+        st.markdown(" · ".join(parts))
+
+
 def render_movie_metadata(movie: dict[str, Any]) -> None:
-    """Render genres, runtime, credits, and collapsible synopsis when available."""
+    """Render genres, runtime, credits, streaming availability, and collapsible synopsis."""
     metadata = list(movie.get("genres") or [])
     if movie.get("runtime_minutes"):
         metadata.append(f"{int(movie['runtime_minutes'])} min")
@@ -357,6 +424,8 @@ def render_movie_metadata(movie: dict[str, Any]) -> None:
         credits_parts.append(f"**Cast:** {', '.join(cast[:4])}")
     if credits_parts:
         st.markdown(" · ".join(credits_parts))
+
+    render_watch_providers(movie)
 
     overview = movie.get("overview")
     if isinstance(overview, str) and overview.strip():
@@ -648,15 +717,28 @@ def community_ranking():
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+@st.cache_data(ttl=300, max_entries=16, show_spinner=False)
+def available_providers(
+    base_url: str,
+    region: str,
+    _client: RecommenderAPIClient,
+) -> list[str]:
+    response = _client.get_providers(region=region)
+    if not isinstance(response, dict) or not isinstance(response.get("providers"), list):
+        return []
+    return [str(item) for item in response["providers"] if str(item).strip()]
+
+
 @st.cache_data(ttl=300, max_entries=8, show_spinner=False)
 def community_metadata(
     base_url: str,
     movie_ids: tuple[int, ...],
+    region: str,
     _client: RecommenderAPIClient,
 ) -> dict[int, dict[str, Any]]:
     if not movie_ids:
         return {}
-    response = _client.get_catalog_movies(list(movie_ids))
+    response = _client.get_catalog_movies(list(movie_ids), region=region)
     if not isinstance(response, dict) or not isinstance(response.get("movies"), list):
         return {}
     return {
@@ -666,7 +748,15 @@ def community_metadata(
     }
 
 
-def render_community_shelf(client, ratings):
+def render_community_shelf(client, ratings, *, region: str | None = None):
+    active_region = (
+        region
+        or st.session_state.get(REGION_INPUT_KEY)
+        or st.session_state.get(STREAMING_REGION_KEY)
+        or DEFAULT_REGION
+    )
+    if active_region not in SUPPORTED_REGIONS:
+        active_region = DEFAULT_REGION
     ranking = community_ranking()
     description = (
         f"At least {ranking['minimum_votes']:,} ratings per film. Rankings give more weight "
@@ -684,12 +774,21 @@ def render_community_shelf(client, ratings):
             )
         return
 
+    movie_ids = tuple(int(movie["movie_id"]) for movie in movies)
     try:
-        enriched_by_id = community_metadata(
-            client.base_url,
-            tuple(int(movie["movie_id"]) for movie in movies),
-            client,
-        )
+        if isinstance(client, RecommenderAPIClient):
+            enriched_by_id = community_metadata(client.base_url, movie_ids, active_region, client)
+        else:
+            raw_meta = client.get_catalog_movies(list(movie_ids), region=active_region)
+            enriched_by_id = (
+                {
+                    int(item["movie_id"]): item
+                    for item in raw_meta["movies"]
+                    if isinstance(item, dict) and "movie_id" in item
+                }
+                if isinstance(raw_meta, dict) and isinstance(raw_meta.get("movies"), list)
+                else {}
+            )
     except APIError:
         enriched_by_id = {}
 
@@ -704,6 +803,7 @@ def render_community_shelf(client, ratings):
                 "cast": list(enriched.get("cast") or []),
                 "runtime_minutes": enriched.get("runtime_minutes"),
                 "overview": enriched.get("overview"),
+                "watch_providers": enriched.get("watch_providers"),
                 "is_new_release": bool(enriched.get("is_new_release", False)),
                 "poster": _resolve_card_poster(client, movie_id, enriched),
                 "alternate_poster": alternate_poster(movie),
@@ -734,6 +834,11 @@ def render_dashboard(
 ) -> None:
     st.title("Your recommendations")
 
+    saved_region = st.session_state.get(STREAMING_REGION_KEY, DEFAULT_REGION)
+    if saved_region not in SUPPORTED_REGIONS:
+        saved_region = DEFAULT_REGION
+    saved_providers = list(st.session_state.get(STREAMING_PROVIDERS_KEY, []))
+
     if len(ratings) < MIN_RATINGS:
         st.info(f"Rate {MIN_RATINGS - len(ratings)} more to get your first recommendations.")
         st.button(
@@ -745,18 +850,73 @@ def render_dashboard(
         render_community_shelf(client, ratings)
         return
 
+    if REGION_INPUT_KEY not in st.session_state:
+        st.session_state[REGION_INPUT_KEY] = saved_region
+    if PROVIDERS_INPUT_KEY not in st.session_state:
+        st.session_state[PROVIDERS_INPUT_KEY] = list(saved_providers)
+
+    current_region = st.session_state.get(REGION_INPUT_KEY, saved_region)
+    if current_region not in SUPPORTED_REGIONS:
+        current_region = DEFAULT_REGION
+    try:
+        if isinstance(client, RecommenderAPIClient):
+            region_providers = available_providers(client.base_url, current_region, client)
+        else:
+            raw_providers = client.get_providers(region=current_region)
+            region_providers = (
+                [str(item) for item in raw_providers["providers"] if str(item).strip()]
+                if isinstance(raw_providers, dict)
+                and isinstance(raw_providers.get("providers"), list)
+                else []
+            )
+    except APIError:
+        region_providers = []
+    provider_options = list(
+        dict.fromkeys([*region_providers, *st.session_state.get(PROVIDERS_INPUT_KEY, [])])
+    )
+
+    region_col, services_col = st.columns([1, 3])
+    selected_region = region_col.selectbox(
+        "Region",
+        options=list(SUPPORTED_REGIONS),
+        key=REGION_INPUT_KEY,
+        help="Show streaming availability and filter subscriptions for this country.",
+    )
+    selected_providers = list(
+        services_col.multiselect(
+            "My streaming services",
+            options=provider_options,
+            key=PROVIDERS_INPUT_KEY,
+            placeholder="All services (no filter)",
+            help="Filter recommendations to movies currently streamable on your subscriptions.",
+        )
+    )
+    if selected_region != saved_region or selected_providers != saved_providers:
+        if client.token:
+            persist_streaming_preferences(selected_region, selected_providers, client=client)
+        else:
+            st.session_state[STREAMING_REGION_KEY] = selected_region
+            st.session_state[STREAMING_PROVIDERS_KEY] = selected_providers
+
     with st.sidebar:
         limit = st.slider("Number of recommendations", 1, 20, 20, key=LIMIT_KEY)
 
     try:
         candidates = genres or client.get_genres()["genres"]
         if client.token:
-            response = client.recommend_for_me(top_k=limit, genres=candidates)
+            response = client.recommend_for_me(
+                top_k=limit,
+                genres=candidates,
+                region=selected_region,
+                providers=selected_providers,
+            )
         else:
             response = client.recommend_new_user(
                 genres=candidates,
                 ratings={movie_id: entry["rating"] for movie_id, entry in ratings.items()},
                 top_k=limit,
+                region=selected_region,
+                providers=selected_providers,
             )
     except APIError as error:
         _handle_api_error(error, error.detail)
@@ -764,7 +924,13 @@ def render_dashboard(
 
     movies = response.get("recommendations", [])
     if not movies:
-        st.info("No unrated movies match your selected genres.")
+        if selected_providers:
+            st.info(
+                f"No unrated recommendations match your selected genres on "
+                f"{', '.join(selected_providers)} in {selected_region}."
+            )
+        else:
+            st.info("No unrated movies match your selected genres.")
         render_community_shelf(client, ratings)
         return
 
@@ -795,6 +961,7 @@ def render_dashboard(
                 "cast": list(movie.get("cast") or []),
                 "runtime_minutes": movie.get("runtime_minutes"),
                 "overview": movie.get("overview"),
+                "watch_providers": movie.get("watch_providers"),
                 "is_new_release": bool(movie.get("is_new_release", False)),
                 "poster": poster,
                 "alternate_poster": alternate_poster(movie),
