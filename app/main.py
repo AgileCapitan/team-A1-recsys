@@ -338,10 +338,8 @@ def catalog_for_rating(base_url: str, version: str, genres: tuple[str, ...], _cl
 
 
 def render_movie_metadata(movie: dict[str, Any]) -> None:
-    """Render year, genres, runtime, credits, and synopsis when available."""
+    """Render genres, runtime, credits, and collapsible synopsis when available."""
     metadata = list(movie.get("genres") or [])
-    if movie.get("release_year"):
-        metadata.insert(0, str(movie["release_year"]))
     if movie.get("runtime_minutes"):
         metadata.append(f"{int(movie['runtime_minutes'])} min")
     if movie.get("is_new_release"):
@@ -362,7 +360,8 @@ def render_movie_metadata(movie: dict[str, Any]) -> None:
 
     overview = movie.get("overview")
     if isinstance(overview, str) and overview.strip():
-        st.caption(overview.strip())
+        with st.expander("Synopsis"):
+            st.write(overview.strip())
 
 
 def render_catalog_search(
@@ -630,10 +629,41 @@ def render_movie_card(
             render_card_rating(movie, genres, ratings, client=client)
 
 
+def _resolve_card_poster(
+    client: RecommenderAPIClient,
+    movie_id: int,
+    movie: dict[str, Any],
+) -> str | None:
+    url = movie.get("poster_url") or ""
+    if re.fullmatch(r"https://image\.tmdb\.org/t/p/w185/[A-Za-z0-9]+\.(jpg|png)", url):
+        return url.replace("/w185/", "/w500/")
+    if movie.get("has_poster"):
+        return grid_poster(client.base_url, movie_id, None)
+    return None
+
+
 @st.cache_data(show_spinner=False)
 def community_ranking():
     path = Path(__file__).parent / "assets" / "top-rated.json"
     return json.loads(path.read_text(encoding="utf-8"))
+
+
+@st.cache_data(ttl=300, max_entries=8, show_spinner=False)
+def community_metadata(
+    base_url: str,
+    movie_ids: tuple[int, ...],
+    _client: RecommenderAPIClient,
+) -> dict[int, dict[str, Any]]:
+    if not movie_ids:
+        return {}
+    response = _client.get_catalog_movies(list(movie_ids))
+    if not isinstance(response, dict) or not isinstance(response.get("movies"), list):
+        return {}
+    return {
+        int(item["movie_id"]): item
+        for item in response["movies"]
+        if isinstance(item, dict) and "movie_id" in item
+    }
 
 
 def render_community_shelf(client, ratings):
@@ -654,12 +684,28 @@ def render_community_shelf(client, ratings):
             )
         return
 
+    try:
+        enriched_by_id = community_metadata(
+            client.base_url,
+            tuple(int(movie["movie_id"]) for movie in movies),
+            client,
+        )
+    except APIError:
+        enriched_by_id = {}
+
     cards = []
     for movie in movies:
         movie_id = int(movie["movie_id"])
+        enriched = enriched_by_id.get(movie_id, {})
         cards.append(
             {
                 **movie,
+                "directors": list(enriched.get("directors") or []),
+                "cast": list(enriched.get("cast") or []),
+                "runtime_minutes": enriched.get("runtime_minutes"),
+                "overview": enriched.get("overview"),
+                "is_new_release": bool(enriched.get("is_new_release", False)),
+                "poster": _resolve_card_poster(client, movie_id, enriched),
                 "alternate_poster": alternate_poster(movie),
                 "user_rating": int(ratings[movie_id]["rating"]) if movie_id in ratings else None,
                 "can_rate": True,
@@ -735,12 +781,7 @@ def render_dashboard(
     for rank, movie in enumerate(movies, start=1):
         movie_id = int(movie["movie_id"])
         movies_by_id[movie_id] = movie
-        poster = None
-        url = movie.get("poster_url") or ""
-        if re.fullmatch(r"https://image\.tmdb\.org/t/p/w185/[A-Za-z0-9]+\.(jpg|png)", url):
-            poster = url.replace("/w185/", "/w500/")
-        elif movie.get("has_poster"):
-            poster = grid_poster(client.base_url, movie_id, None)
+        poster = _resolve_card_poster(client, movie_id, movie)
         cards.append(
             {
                 **recommendation_evidence(movie, genres),

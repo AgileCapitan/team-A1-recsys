@@ -123,7 +123,6 @@ export function MovieCard({ movie, onRate, featured = false }) {
   const [failedSources, setFailedSources] = useState([]);
   const poster = [movie.poster, movie.alternate_poster].find(url => url && !failedSources.includes(url));
   const metaParts = [
-    movie.release_year,
     ...(movie.genres || []),
     movie.runtime_minutes ? `${movie.runtime_minutes} min` : null,
     movie.is_new_release ? "New to catalog" : null,
@@ -160,7 +159,15 @@ export function MovieCard({ movie, onRate, featured = false }) {
             )}
           </p>
         )}
-        {overview && <p className="movie-overview">{overview}</p>}
+        {overview &&
+          (featured ? (
+            <p className="movie-overview">{overview}</p>
+          ) : (
+            <details className="movie-synopsis">
+              <summary>Synopsis</summary>
+              <p>{overview}</p>
+            </details>
+          ))}
         {movie.votes != null ? <>
           <p className="movie-score"><strong>{movie.average.toFixed(2)}</strong><span>Audience average / 5</span></p>
           <p className="movie-meta">{movie.votes.toLocaleString()} MovieLens ratings</p>

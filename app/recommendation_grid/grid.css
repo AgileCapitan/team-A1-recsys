@@ -6,9 +6,9 @@
 .movie-details h3 { font-size:1.04rem; line-height:1.17; letter-spacing:-.025em; }
 .movie-meta,.movie-score span,.movie-details details,.movie-credits,.movie-overview { font-size:.84rem; }
 .movie-meta,.movie-score span { opacity:.82; }
-.movie-credits,.movie-overview { font-size:.8rem; line-height:1.4; opacity:.88; }
-.movie-overview { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:3; overflow:hidden; }
-.feature .movie-overview { -webkit-line-clamp:4; }
+.movie-credits { font-size:.8rem; line-height:1.4; opacity:.88; }
+.movie-overview { font-size:.88rem; line-height:1.5; opacity:.88; max-width:60ch; }
+.movie-synopsis p { margin:.35rem 0 0; line-height:1.45; opacity:.88; }
 .movie-art { position:relative; overflow:hidden; border-radius:.55rem; aspect-ratio:2/3; background:#15191e; width:100%; }
 .movie-art img,.cover { width:100%; height:100%; display:block; object-fit:cover; }
 .cover { display:grid; align-items:end; padding:9%; color:white; background:
