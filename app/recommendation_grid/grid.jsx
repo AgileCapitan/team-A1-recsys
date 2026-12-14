@@ -130,6 +130,29 @@ export function MovieCard({ movie, onRate, featured = false }) {
   const directors = (movie.directors || []).filter(Boolean).slice(0, 3);
   const cast = (movie.cast || []).filter(Boolean).slice(0, 4);
   const overview = typeof movie.overview === "string" ? movie.overview.trim() : "";
+  const wp = movie.watch_providers && typeof movie.watch_providers === "object" ? movie.watch_providers : null;
+  const streamProviders = [];
+  const seenStream = new Set();
+  for (const name of [...(wp?.flatrate || []), ...(wp?.free || [])]) {
+    const cleaned = String(name || "").trim();
+    if (cleaned && !seenStream.has(cleaned.toLowerCase())) {
+      seenStream.add(cleaned.toLowerCase());
+      streamProviders.push(cleaned);
+    }
+  }
+  const rentBuyProviders = [];
+  const seenRentBuy = new Set(seenStream);
+  for (const name of [...(wp?.rent || []), ...(wp?.buy || [])]) {
+    const cleaned = String(name || "").trim();
+    if (cleaned && !seenRentBuy.has(cleaned.toLowerCase())) {
+      seenRentBuy.add(cleaned.toLowerCase());
+      rentBuyProviders.push(cleaned);
+    }
+  }
+  const watchLink =
+    typeof wp?.link === "string" && wp.link.startsWith("https://www.themoviedb.org/movie/")
+      ? wp.link
+      : null;
 
   return (
     <article className={featured ? "movie-card feature" : "movie-card"} style={{"--hue": (movie.movie_id * 47) % 360}}>
@@ -156,6 +179,27 @@ export function MovieCard({ movie, onRate, featured = false }) {
               <>
                 <strong>Cast:</strong> {cast.join(", ")}
               </>
+            )}
+          </p>
+        )}
+        {(streamProviders.length > 0 || rentBuyProviders.length > 0 || watchLink) && (
+          <p className="movie-streaming">
+            {streamProviders.length > 0 && (
+              <>
+                <strong>Stream on:</strong> {streamProviders.slice(0, 5).join(", ")}
+              </>
+            )}
+            {streamProviders.length > 0 && (rentBuyProviders.length > 0 || watchLink) && " · "}
+            {rentBuyProviders.length > 0 && (
+              <>
+                <strong>Rent/Buy:</strong> {rentBuyProviders.slice(0, 4).join(", ")}
+              </>
+            )}
+            {rentBuyProviders.length > 0 && watchLink && " · "}
+            {watchLink && (
+              <a href={watchLink} target="_blank" rel="noopener noreferrer">
+                Watch options
+              </a>
             )}
           </p>
         )}

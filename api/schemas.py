@@ -22,6 +22,30 @@ class RecommendationRequest(BaseModel):
         description="Optional genre filter applied when catalog metadata is loaded.",
         examples=[["Action", "Sci-Fi"]],
     )
+    region: str | None = Field(
+        default=None,
+        description="Optional ISO region code for watch-provider filtering and display (default DE).",
+        examples=["DE"],
+    )
+    providers: list[str] | None = Field(
+        default=None,
+        description="Optional list of streaming subscription names (flatrate/free) to filter by.",
+        examples=[["Netflix", "Disney+"]],
+    )
+
+
+class WatchProvidersInfo(BaseModel):
+    region: str = Field(..., description="ISO-3166-1 alpha-2 region code.")
+    flatrate: list[str] = Field(
+        default_factory=list, description="Subscription streaming services."
+    )
+    free: list[str] = Field(default_factory=list, description="Free or ad-supported services.")
+    rent: list[str] = Field(default_factory=list, description="Digital rental storefronts.")
+    buy: list[str] = Field(default_factory=list, description="Digital purchase storefronts.")
+    link: str | None = Field(
+        default=None,
+        description="TMDB watch-options URL powered by JustWatch.",
+    )
 
 
 class MovieRecommendation(BaseModel):
@@ -42,6 +66,10 @@ class MovieRecommendation(BaseModel):
     cast: list[str] = Field(default_factory=list, description="Top billed cast members.")
     runtime_minutes: int | None = Field(default=None, description="Runtime in minutes.")
     overview: str | None = Field(default=None, description="Concise movie synopsis.")
+    watch_providers: WatchProvidersInfo | None = Field(
+        default=None,
+        description="Regional JustWatch streaming availability when known.",
+    )
 
 
 class RecommendationResponse(BaseModel):
@@ -83,6 +111,7 @@ class CatalogMovie(BaseModel):
     cast: list[str] = Field(default_factory=list)
     runtime_minutes: int | None = Field(default=None)
     overview: str | None = Field(default=None)
+    watch_providers: WatchProvidersInfo | None = Field(default=None)
 
 
 class CatalogOptionsResponse(BaseModel):
@@ -97,6 +126,19 @@ class CatalogSearchResponse(BaseModel):
     movies: list[CatalogMovie] = Field(
         default_factory=list,
         description="Catalog movies matching title, director, actor, genre, keyword, or year.",
+    )
+    model_version: str = Field(..., description="Identifier/version of the serving model.")
+
+
+class CatalogProvidersResponse(BaseModel):
+    region: str = Field(..., description="ISO-3166-1 alpha-2 region code.")
+    providers: list[str] = Field(
+        default_factory=list,
+        description="Sorted canonical subscription/free streaming providers available in the region.",
+    )
+    supported_regions: list[str] = Field(
+        default_factory=list,
+        description="All supported ISO region codes.",
     )
     model_version: str = Field(..., description="Identifier/version of the serving model.")
 
@@ -119,6 +161,16 @@ class NewUserRecommendationRequest(BaseModel):
         le=20,
         description="Number of recommendations to return (between 1 and 20).",
         examples=[5],
+    )
+    region: str | None = Field(
+        default=None,
+        description="Optional ISO region code for watch-provider filtering and display (default DE).",
+        examples=["DE"],
+    )
+    providers: list[str] | None = Field(
+        default=None,
+        description="Optional streaming services (flatrate/free) to filter by before taking top_k.",
+        examples=[["Netflix", "Disney+"]],
     )
 
 
@@ -164,6 +216,14 @@ class UserProfileResponse(BaseModel):
     id: int = Field(..., gt=0, description="Internal unique user ID.")
     username: str = Field(..., description="Normalized account username.")
     genres: list[str] = Field(default_factory=list, description="Saved favorite genres.")
+    streaming_region: str = Field(
+        default="DE",
+        description="Saved ISO-3166-1 alpha-2 streaming region.",
+    )
+    streaming_providers: list[str] = Field(
+        default_factory=list,
+        description="Saved streaming subscription services.",
+    )
     ratings: list[SavedRating] = Field(default_factory=list, description="User's saved ratings.")
 
 
@@ -179,6 +239,22 @@ class GenresUpdateRequest(BaseModel):
 
 class GenresResponse(BaseModel):
     genres: list[str] = Field(default_factory=list, description="Saved favorite genres.")
+
+
+class StreamingPreferencesUpdateRequest(BaseModel):
+    region: str = Field(default="DE", description="Preferred ISO-3166-1 alpha-2 streaming region.")
+    providers: list[str] = Field(
+        default_factory=list,
+        description="Selected streaming subscription services.",
+    )
+
+
+class StreamingPreferencesResponse(BaseModel):
+    region: str = Field(..., description="Saved ISO-3166-1 alpha-2 streaming region.")
+    providers: list[str] = Field(
+        default_factory=list,
+        description="Saved streaming subscription services.",
+    )
 
 
 class RatingCreateRequest(BaseModel):

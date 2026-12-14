@@ -13,6 +13,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from src.serving.watch_providers import DEFAULT_REGION, normalize_region
+
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_USER_DB_PATH = ROOT / "artifacts" / "onboarding.sqlite3"
 TOKEN_TTL_DAYS = 30
@@ -121,6 +123,8 @@ class UserStore:
                 salt BLOB NOT NULL,
                 password_hash BLOB NOT NULL,
                 genres_json TEXT NOT NULL DEFAULT '[]',
+                streaming_region TEXT NOT NULL DEFAULT 'DE',
+                streaming_providers_json TEXT NOT NULL DEFAULT '[]',
                 created_at TEXT NOT NULL
             )
             """
@@ -164,6 +168,18 @@ class UserStore:
                     self._migrate_legacy_users_table(connection)
                 else:
                     self._create_tables(connection)
+                    updated_columns = {
+                        row["name"]
+                        for row in connection.execute("PRAGMA table_info(users)").fetchall()
+                    }
+                    if "streaming_region" not in updated_columns:
+                        connection.execute(
+                            "ALTER TABLE users ADD COLUMN streaming_region TEXT NOT NULL DEFAULT 'DE'"
+                        )
+                    if "streaming_providers_json" not in updated_columns:
+                        connection.execute(
+                            "ALTER TABLE users ADD COLUMN streaming_providers_json TEXT NOT NULL DEFAULT '[]'"
+                        )
             self._schema_ready = True
 
     def _migrate_legacy_users_table(self, connection: sqlite3.Connection) -> None:
@@ -276,10 +292,25 @@ class UserStore:
     ) -> dict[str, Any]:
         user_id = int(user_row["id"])
         genres = json.loads(user_row["genres_json"] or "[]")
+        keys = set(user_row.keys())
+        raw_region = user_row["streaming_region"] if "streaming_region" in keys else DEFAULT_REGION
+        try:
+            streaming_region = normalize_region(raw_region)
+        except ValueError:
+            streaming_region = DEFAULT_REGION
+        raw_providers = (
+            user_row["streaming_providers_json"] if "streaming_providers_json" in keys else "[]"
+        )
+        try:
+            streaming_providers = _dedupe_genres(json.loads(raw_providers or "[]"))
+        except (TypeError, ValueError):
+            streaming_providers = []
         return {
             "id": user_id,
             "username": str(user_row["username"]),
             "genres": list(genres),
+            "streaming_region": streaming_region,
+            "streaming_providers": streaming_providers,
             "ratings": self._load_ratings(connection, user_id),
         }
 
@@ -308,6 +339,8 @@ class UserStore:
                 "id": user_id,
                 "username": normalized,
                 "genres": [],
+                "streaming_region": DEFAULT_REGION,
+                "streaming_providers": [],
                 "ratings": [],
             }
         return token, profile
@@ -316,7 +349,18 @@ class UserStore:
         normalized = normalize_username(username)
         with self._connect() as connection:
             record = connection.execute(
-                "SELECT id, username, salt, password_hash, genres_json FROM users WHERE username = ?",
+                """
+                SELECT
+                    id,
+                    username,
+                    salt,
+                    password_hash,
+                    genres_json,
+                    streaming_region,
+                    streaming_providers_json
+                FROM users
+                WHERE username = ?
+                """,
                 (normalized,),
             ).fetchone()
             if record is None or not hmac.compare_digest(
@@ -340,7 +384,9 @@ class UserStore:
                     s.expires_at,
                     u.id,
                     u.username,
-                    u.genres_json
+                    u.genres_json,
+                    u.streaming_region,
+                    u.streaming_providers_json
                 FROM sessions s
                 JOIN users u ON u.id = s.user_id
                 WHERE s.token_hash = ?
@@ -371,6 +417,28 @@ class UserStore:
                 (json.dumps(cleaned), int(user_id)),
             )
         return cleaned
+
+    def update_streaming_preferences(
+        self, user_id: int, region: str, providers: list[str]
+    ) -> tuple[str, list[str]]:
+        normalized_region = normalize_region(region)
+        cleaned_providers: list[str] = []
+        seen: set[str] = set()
+        for item in providers:
+            value = str(item).strip()
+            if value and value.casefold() not in seen:
+                seen.add(value.casefold())
+                cleaned_providers.append(value)
+        with self._connect() as connection:
+            connection.execute(
+                """
+                UPDATE users
+                SET streaming_region = ?, streaming_providers_json = ?
+                WHERE id = ?
+                """,
+                (normalized_region, json.dumps(cleaned_providers), int(user_id)),
+            )
+        return normalized_region, cleaned_providers
 
     def list_ratings(self, user_id: int) -> list[dict[str, Any]]:
         with self._connect() as connection:

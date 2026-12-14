@@ -15,6 +15,14 @@ from src.serving.new_user import (
     NewUserRecommender,
     clamp_predicted_rating,
 )
+from src.serving.watch_providers import (
+    DEFAULT_REGION,
+    format_movie_watch_providers,
+    list_region_providers,
+    load_watch_providers,
+    movie_matches_providers,
+    normalize_region,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -23,6 +31,7 @@ DEFAULT_MODEL_ARTIFACT_PATH = "artifacts/movielens-v1.joblib"
 DEFAULT_CATALOG_PATH = "artifacts/movie-catalog.csv"
 DEFAULT_ADDITIONS_PATH = "artifacts/tmdb-additions.json"
 DEFAULT_METADATA_PATH = "artifacts/movie-metadata.json"
+DEFAULT_WATCH_PROVIDERS_PATH = "artifacts/watch-providers.json"
 
 
 class BasePredictor(ABC):
@@ -81,6 +90,7 @@ class ModelPredictor(BasePredictor):
         additions_path: str | Path | None = None,
         max_cold_start_slots: int = DEFAULT_MAX_COLD_START_SLOTS,
         metadata_path: str | Path | None = None,
+        watch_providers_path: str | Path | None = None,
     ) -> None:
         self.model_path = Path(model_path)
         bundle = joblib.load(self.model_path)
@@ -108,6 +118,9 @@ class ModelPredictor(BasePredictor):
         self.addition_poster_urls: dict[int, str] = {}
         self.additions_count = 0
         self.metadata_path = Path(metadata_path) if metadata_path is not None else None
+        self.watch_providers_path = (
+            Path(watch_providers_path) if watch_providers_path is not None else None
+        )
 
         resolved_catalog = Path(catalog_path) if catalog_path is not None else None
         resolved_additions = Path(additions_path) if additions_path is not None else None
@@ -159,11 +172,14 @@ class ModelPredictor(BasePredictor):
         user_id: int,
         top_k: int = 10,
         genres: list[str] | None = None,
+        region: str = DEFAULT_REGION,
+        providers: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Rank unseen movies for an existing user (MF) or unknown user (popularity)."""
         if top_k < 1:
             return []
 
+        allowed_ids = self._matching_provider_movie_ids(region, providers)
         selected_genres = set(genres) if genres else None
         if selected_genres:
             if self.new_user_recommender is None:
@@ -172,6 +188,8 @@ class ModelPredictor(BasePredictor):
                 )
             if selected_genres.difference(self.new_user_recommender.genres):
                 raise ValueError("Choose at least one available genre.")
+            candidate_count = len(self.model.movie_ids)
+        elif allowed_ids is not None:
             candidate_count = len(self.model.movie_ids)
         else:
             candidate_count = top_k
@@ -189,6 +207,8 @@ class ModelPredictor(BasePredictor):
         results: list[dict[str, Any]] = []
         for movie_id, score in ranked.items():
             mid = int(movie_id)
+            if allowed_ids is not None and mid not in allowed_ids:
+                continue
             if selected_genres and self.new_user_recommender is not None:
                 meta = self.new_user_recommender.catalog.get(mid)
                 if meta is None or selected_genres.isdisjoint(meta["genres"]):
@@ -227,6 +247,37 @@ class ModelPredictor(BasePredictor):
     def get_movie_metadata(self, movie_id: int) -> dict[str, Any]:
         """Return enriched TMDB metadata for a movie_id, or empty dict if unavailable."""
         return dict(load_movie_metadata(self.metadata_path).get(int(movie_id), {}))
+
+    def get_watch_providers(
+        self,
+        movie_id: int,
+        region: str = DEFAULT_REGION,
+    ) -> dict[str, Any] | None:
+        """Return region-specific JustWatch streaming availability for a movie_id."""
+        code = normalize_region(region)
+        regions = load_watch_providers(self.watch_providers_path).get(int(movie_id))
+        return format_movie_watch_providers(regions, region=code)
+
+    def list_providers(self, region: str = DEFAULT_REGION) -> list[str]:
+        """Return sorted canonical flatrate/free streaming provider names for region."""
+        code = normalize_region(region)
+        return list_region_providers(load_watch_providers(self.watch_providers_path), region=code)
+
+    def _matching_provider_movie_ids(
+        self,
+        region: str,
+        providers: list[str] | None,
+    ) -> set[int] | None:
+        code = normalize_region(region)
+        selected = {str(p).strip() for p in (providers or []) if str(p).strip()}
+        if not selected:
+            return None
+        by_movie = load_watch_providers(self.watch_providers_path)
+        return {
+            int(movie_id)
+            for movie_id, movie_regions in by_movie.items()
+            if movie_matches_providers(movie_regions, code, selected)
+        }
 
     def search_catalog(self, query: str, limit: int = 20) -> list[dict[str, Any]]:
         """Search loaded catalog movies by title, director, actor, genre, keyword, or year."""
@@ -267,15 +318,19 @@ class ModelPredictor(BasePredictor):
         genres: list[str],
         ratings: dict[int, int],
         top_k: int = 5,
+        region: str = DEFAULT_REGION,
+        providers: list[str] | None = None,
     ) -> list[dict[str, Any]]:
         """Score unseen movies for a cold-start user from inline genre and rating inputs."""
         if self.new_user_recommender is None:
             raise RuntimeError(self.catalog_error or "Movie catalog is not loaded.")
 
+        allowed_ids = self._matching_provider_movie_ids(region, providers)
         ranked = self.new_user_recommender.recommend(
             genres=genres,
             ratings=ratings,
             top_k=top_k,
+            allowed_movie_ids=allowed_ids,
         )
         return [
             {
@@ -300,6 +355,7 @@ def create_predictor(
     additions_path: str | Path | None = None,
     max_cold_start_slots: int = DEFAULT_MAX_COLD_START_SLOTS,
     metadata_path: str | Path | None = None,
+    watch_providers_path: str | Path | None = None,
 ) -> BasePredictor:
     """Load the configured ModelPredictor or explicitly surface fallback/error state."""
     resolved_model = Path(
@@ -337,6 +393,16 @@ def create_predictor(
             else resolved_catalog.with_name("movie-metadata.json")
         )
 
+    if watch_providers_path is not None:
+        resolved_watch_providers: Path | None = Path(watch_providers_path)
+    else:
+        env_watch_providers = os.getenv("WATCH_PROVIDERS_PATH")
+        resolved_watch_providers = (
+            Path(env_watch_providers)
+            if env_watch_providers
+            else resolved_catalog.with_name("watch-providers.json")
+        )
+
     try:
         return ModelPredictor(
             model_path=resolved_model,
@@ -345,6 +411,7 @@ def create_predictor(
             additions_path=resolved_additions,
             max_cold_start_slots=max_cold_start_slots,
             metadata_path=resolved_metadata,
+            watch_providers_path=resolved_watch_providers,
         )
     except Exception as exc:
         reason = f"{type(exc).__name__}: {exc}"

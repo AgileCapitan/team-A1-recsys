@@ -12,6 +12,8 @@ except ModuleNotFoundError:  # When launched directly from app/
 
 RATINGS_KEY = "onboarding_saved_ratings"
 GENRES_KEY = "onboarding_genres"
+STREAMING_REGION_KEY = "onboarding_streaming_region"
+STREAMING_PROVIDERS_KEY = "onboarding_streaming_providers"
 AUTH_KEY = "auth_username"
 AUTH_TOKEN_KEY = "auth_token"
 
@@ -52,6 +54,20 @@ def save_genres(
     api = client or get_api_client()
     response = api.update_genres(genres)
     return list(response.get("genres", genres))
+
+
+def save_streaming_preferences(
+    region: str,
+    providers: list[str],
+    *,
+    client: RecommenderAPIClient | None = None,
+) -> tuple[str, list[str]]:
+    api = client or get_api_client()
+    response = api.update_streaming_preferences(region, providers)
+    return (
+        str(response.get("region", region)),
+        list(response.get("providers", providers)),
+    )
 
 
 def save_rating(
@@ -124,12 +140,16 @@ def sign_in(
     token: str,
     genres: list[str],
     ratings: dict[int, dict[str, Any]],
+    streaming_region: str = "DE",
+    streaming_providers: list[str] | None = None,
 ) -> None:
     clear_onboarding_state()
     st.session_state[AUTH_KEY] = username
     st.session_state[AUTH_TOKEN_KEY] = token
     st.session_state[GENRES_KEY] = list(genres)
     st.session_state[RATINGS_KEY] = dict(ratings)
+    st.session_state[STREAMING_REGION_KEY] = streaming_region or "DE"
+    st.session_state[STREAMING_PROVIDERS_KEY] = list(streaming_providers or [])
     st.rerun()
 
 
@@ -153,6 +173,8 @@ def _apply_auth_response(response: dict[str, Any]) -> None:
         response["access_token"],
         user.get("genres", []),
         ratings_list_to_map(user.get("ratings", [])),
+        streaming_region=str(user.get("streaming_region") or "DE"),
+        streaming_providers=list(user.get("streaming_providers") or []),
     )
 
 
