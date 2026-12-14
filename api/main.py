@@ -679,6 +679,62 @@ def catalog_search(
     )
 
 
+@app.get(
+    "/catalog/movies",
+    response_model=CatalogOptionsResponse,
+    tags=["Catalog"],
+    summary="Fetch catalog metadata and posters for specific movie IDs",
+)
+def catalog_movies(
+    movie_ids: list[int] = Query(
+        ...,
+        min_length=1,
+        max_length=100,
+        description="Movie IDs to enrich with catalog metadata and posters.",
+    ),
+    predictor: BasePredictor = Depends(get_predictor),
+):
+    if any(mid <= 0 for mid in movie_ids):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="All movie_ids must be positive integers.",
+        )
+
+    unique_ids = list(dict.fromkeys(int(mid) for mid in movie_ids))
+    catalog = getattr(getattr(predictor, "new_user_recommender", None), "catalog", None)
+    movies: list[CatalogMovie] = []
+    for movie_id in unique_ids:
+        if isinstance(catalog, dict) and movie_id in catalog:
+            entry = catalog[movie_id]
+            base_movie = {
+                "movie_id": movie_id,
+                "title": str(entry["title"]),
+                "genres": list(entry.get("genres") or []),
+                "release_year": entry.get("release_year"),
+                "is_new_release": bool(entry.get("is_new_release", False)),
+            }
+        else:
+            base_movie = {
+                "movie_id": movie_id,
+                "title": _resolve_movie_title(movie_id, None, predictor),
+                "genres": [],
+                "release_year": None,
+                "is_new_release": False,
+            }
+        movies.append(
+            CatalogMovie(
+                **base_movie,
+                **_poster_fields(movie_id, predictor=predictor),
+                **_metadata_fields(movie_id, predictor=predictor),
+            )
+        )
+
+    return CatalogOptionsResponse(
+        movies=movies,
+        model_version=getattr(predictor, "model_version", "unknown"),
+    )
+
+
 @app.post(
     "/recommend/new-user",
     response_model=NewUserRecommendationResponse,

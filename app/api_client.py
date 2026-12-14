@@ -215,6 +215,10 @@ class RecommenderAPIClient:
             params={"q": query.strip(), "limit": int(limit)},
         ).json()
 
+    def get_catalog_movies(self, movie_ids: list[int]) -> dict[str, Any]:
+        params = [("movie_ids", int(movie_id)) for movie_id in movie_ids]
+        return self._request("GET", "/catalog/movies", params=params).json()
+
     def recommend_new_user(
         self,
         genres: list[str],

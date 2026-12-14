@@ -16,7 +16,7 @@ from api.auth_db import UserStore
 from api.main import app, get_predictor, get_user_store
 from app import main as app_main
 from app import onboarding_auth
-from app.api_client import RecommenderAPIClient
+from app.api_client import APIError, RecommenderAPIClient
 from src.data.enrich_tmdb_metadata import (
     TMDBMetadataClient,
     encode_metadata,
@@ -450,6 +450,20 @@ def test_fastapi_search_and_enriched_metadata_payloads(tmp_path):
         assert inc["runtime_minutes"] == 148
         assert inc["overview"]
 
+        # Batch /catalog/movies lookup enriches specific movie IDs with metadata and posters.
+        batch_resp = client.get(
+            "/catalog/movies",
+            params=[("movie_ids", 10), ("movie_ids", 1027205)],
+        )
+        assert batch_resp.status_code == 200
+        batch_movies = {m["movie_id"]: m for m in batch_resp.json()["movies"]}
+        assert batch_movies[10]["directors"] == ["John Lasseter"]
+        assert batch_movies[10]["runtime_minutes"] == 81
+        assert batch_movies[1_027_205]["directors"] == ["Christopher Nolan"]
+        assert batch_movies[1_027_205]["overview"]
+        assert batch_movies[1_027_205]["poster_url"].endswith("/inc.jpg")
+        assert client.get("/catalog/movies", params={"movie_ids": 0}).status_code == 422
+
         # Graceful search without metadata still finds movies by title/genre.
         no_meta_predictor = _build_fixture_predictor(tmp_path / "no_meta", with_metadata=False)
         app.dependency_overrides[get_predictor] = lambda: no_meta_predictor
@@ -522,10 +536,16 @@ def test_streamlit_search_by_director_inline_rate_and_card_metadata(tmp_path, mo
         at.run()
         assert not at.exception
         assert not at.selectbox
-        # Card metadata shows director, cast, runtime, and overview.
+        # Card metadata shows director, cast, runtime (without duplicate year), and collapsible Synopsis.
         assert any("John Lasseter" in md.value and "Tom Hanks" in md.value for md in at.markdown)
-        assert any("81 min" in cap.value for cap in at.caption)
-        assert any("Toys come to life" in cap.value for cap in at.caption)
+        card_meta_caps = [cap.value for cap in at.caption if "81 min" in cap.value]
+        assert card_meta_caps
+        assert all("1995" not in val for val in card_meta_caps)
+        synopsis_expanders = [exp for exp in at.expander if exp.label == "Synopsis"]
+        assert synopsis_expanders
+        assert any(
+            "Toys come to life" in md.value for exp in synopsis_expanders for md in exp.markdown
+        )
 
         # Search by director -> Inception appears with credits -> rate inline -> persists to SQLite.
         at.text_input[0].input("Christopher Nolan").run()
@@ -533,6 +553,11 @@ def test_streamlit_search_by_director_inline_rate_and_card_metadata(tmp_path, mo
         assert not at.selectbox
         assert any("Inception (2010)" in md.value for md in at.markdown)
         assert any("Christopher Nolan" in md.value for md in at.markdown)
+        search_meta_caps = [cap.value for cap in at.caption if "148 min" in cap.value]
+        assert search_meta_caps
+        assert all("2010" not in val for val in search_meta_caps)
+        synopsis_expanders = [exp for exp in at.expander if exp.label == "Synopsis"]
+        assert any("plant an idea" in md.value for exp in synopsis_expanders for md in exp.markdown)
 
         star_widget = next(fb for fb in at.feedback if fb.key == "onboarding_search_rating:1027205")
         star_widget.set_value(4).run()
@@ -612,3 +637,79 @@ def test_dashboard_grid_payload_includes_enriched_metadata(monkeypatch):
     assert card["is_new_release"] is True
     assert card["user_rating"] is None
     assert card["can_rate"] is True
+
+
+def test_community_shelf_enriches_cards_with_metadata_and_handles_api_error(monkeypatch):
+    captured: dict[str, dict] = {}
+
+    def fake_component(*, key, data, on_rating_change):
+        captured[key] = data
+        return SimpleNamespace(rating=None)
+
+    monkeypatch.setattr(app_main, "load_recommendation_grid", lambda: fake_component)
+    monkeypatch.setattr(
+        app_main,
+        "community_ranking",
+        lambda: {
+            "minimum_votes": 500,
+            "movies": [
+                {
+                    "rank": 1,
+                    "movie_id": 318,
+                    "title": "Shawshank Redemption, The (1994)",
+                    "average": 4.5546,
+                    "votes": 2227,
+                    "genres": ["Drama"],
+                    "release_year": 1994,
+                },
+            ],
+        },
+    )
+    monkeypatch.setattr(app_main, "alternate_poster", lambda movie: None)
+
+    app_main.community_metadata.clear()
+    try:
+        client = Mock(base_url="http://backend")
+        client.get_catalog_movies.return_value = {
+            "movies": [
+                {
+                    "movie_id": 318,
+                    "title": "Shawshank Redemption, The (1994)",
+                    "directors": ["Frank Darabont"],
+                    "cast": ["Tim Robbins", "Morgan Freeman"],
+                    "runtime_minutes": 142,
+                    "overview": "Two imprisoned men bond over years.",
+                    "poster_url": "https://image.tmdb.org/t/p/w185/abc123.jpg",
+                    "has_poster": True,
+                }
+            ]
+        }
+
+        ratings = {318: {"title": "Shawshank Redemption, The (1994)", "rating": 5}}
+        app_main.render_community_shelf(client, ratings)
+
+        cards = captured["community_ranking"]["movies"]
+        assert len(cards) == 1
+        card = cards[0]
+        assert card["directors"] == ["Frank Darabont"]
+        assert card["cast"] == ["Tim Robbins", "Morgan Freeman"]
+        assert card["runtime_minutes"] == 142
+        assert card["overview"] == "Two imprisoned men bond over years."
+        assert card["poster"] == "https://image.tmdb.org/t/p/w500/abc123.jpg"
+        assert card["average"] == 4.5546
+        assert card["votes"] == 2227
+        assert card["user_rating"] == 5
+        assert card["can_rate"] is True
+
+        # Graceful degradation when backend lookup raises APIError.
+        app_main.community_metadata.clear()
+        client.get_catalog_movies.side_effect = APIError("backend down")
+        app_main.render_community_shelf(client, ratings)
+
+        fallback_card = captured["community_ranking"]["movies"][0]
+        assert fallback_card["directors"] == []
+        assert fallback_card["cast"] == []
+        assert fallback_card["overview"] is None
+        assert fallback_card["average"] == 4.5546
+    finally:
+        app_main.community_metadata.clear()
