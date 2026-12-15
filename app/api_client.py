@@ -178,6 +178,35 @@ class RecommenderAPIClient:
             require_auth=True,
         ).json()
 
+    def get_watchlist(self, region: str | None = None) -> dict[str, Any]:
+        params = {"region": region} if region is not None else None
+        return self._request("GET", "/watchlist", params=params, require_auth=True).json()
+
+    def add_to_watchlist(
+        self,
+        movie_id: int,
+        title: str | None = None,
+        region: str | None = None,
+    ) -> dict[str, Any]:
+        payload: dict[str, Any] = {"movie_id": int(movie_id)}
+        if title is not None:
+            payload["title"] = title
+        params = {"region": region} if region is not None else None
+        return self._request(
+            "POST",
+            "/watchlist",
+            json=payload,
+            params=params,
+            require_auth=True,
+        ).json()
+
+    def remove_from_watchlist(self, movie_id: int) -> None:
+        self._request(
+            "DELETE",
+            f"/watchlist/{int(movie_id)}",
+            require_auth=True,
+        )
+
     def recommend_for_user(
         self,
         user_id: int,

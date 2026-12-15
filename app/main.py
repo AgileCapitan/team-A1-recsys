@@ -20,14 +20,18 @@ try:
         RATINGS_KEY,
         STREAMING_PROVIDERS_KEY,
         STREAMING_REGION_KEY,
+        WATCHLIST_KEY,
+        add_to_watchlist,
         delete_rating,
         get_api_client,
+        remove_from_watchlist,
         render_auth_gate,
         save_genres,
         save_rating,
         save_streaming_preferences,
         sign_out,
         update_rating,
+        watchlist_list_to_map,
     )
 except ModuleNotFoundError:  # When launched directly from app/
     from api_client import APIError, RecommenderAPIClient
@@ -37,14 +41,18 @@ except ModuleNotFoundError:  # When launched directly from app/
         RATINGS_KEY,
         STREAMING_PROVIDERS_KEY,
         STREAMING_REGION_KEY,
+        WATCHLIST_KEY,
+        add_to_watchlist,
         delete_rating,
         get_api_client,
+        remove_from_watchlist,
         render_auth_gate,
         save_genres,
         save_rating,
         save_streaming_preferences,
         sign_out,
         update_rating,
+        watchlist_list_to_map,
     )
 
 BACKEND_URL = os.getenv("API_URL", "http://localhost:8000")
@@ -61,7 +69,7 @@ PENDING_RATING_KEY = "onboarding_pending_rating"
 SEARCH_QUERY_KEY = "onboarding_search_query"
 REGION_INPUT_KEY = "onboarding_region_input"
 PROVIDERS_INPUT_KEY = "onboarding_providers_input"
-PAGES = ("Recommendations", "Rate Movies", "My Ratings")
+PAGES = ("Recommendations", "Rate Movies", "Watchlist", "My Ratings")
 GRID_ASSETS = Path(__file__).parent / "recommendation_grid"
 SCORING_EXPLANATIONS = {
     "movie_factors": "Learned movie factors from MovieLens, scored using your rating history.",
@@ -254,6 +262,88 @@ def _clear_rating_widget_state(movie_id: int) -> None:
     st.session_state.pop(f"onboarding_edit_rating:{mid}", None)
     st.session_state.pop(f"onboarding_actual_rating:{mid}", None)
     st.session_state.pop(f"onboarding_search_rating:{mid}", None)
+    st.session_state.pop(f"onboarding_watchlist_rating:{mid}", None)
+
+
+def _remove_from_session_watchlist(movie_id: int) -> None:
+    if WATCHLIST_KEY not in st.session_state:
+        return
+    watchlist = dict(st.session_state[WATCHLIST_KEY])
+    if watchlist.pop(int(movie_id), None) is not None:
+        st.session_state[WATCHLIST_KEY] = watchlist
+
+
+def persist_watchlist_add(
+    movie_id: int,
+    title: str,
+    *,
+    region: str | None = None,
+    client: RecommenderAPIClient | None = None,
+) -> bool:
+    mid = int(movie_id)
+    api = client or get_api_client()
+    if getattr(api, "token", None):
+        try:
+            saved = add_to_watchlist(mid, title=title, region=region, client=api)
+        except APIError as error:
+            _handle_api_error(error, "Could not update your watchlist. Please try again.")
+            return False
+        entry = {
+            "movie_id": mid,
+            "title": str(saved.get("title") or title),
+            "added_at": str(saved.get("added_at", "")),
+        }
+    else:
+        entry = {"movie_id": mid, "title": str(title), "added_at": ""}
+
+    current = dict(st.session_state.get(WATCHLIST_KEY, {}))
+    updated = {mid: entry}
+    for existing_id, existing_entry in current.items():
+        if int(existing_id) != mid:
+            updated[int(existing_id)] = existing_entry
+    st.session_state[WATCHLIST_KEY] = updated
+    return True
+
+
+def persist_watchlist_remove(
+    movie_id: int,
+    *,
+    client: RecommenderAPIClient | None = None,
+) -> bool:
+    mid = int(movie_id)
+    api = client or get_api_client()
+    if getattr(api, "token", None):
+        try:
+            remove_from_watchlist(mid, client=api)
+        except APIError as error:
+            if error.status_code != 404:
+                _handle_api_error(error, "Could not update your watchlist. Please try again.")
+                return False
+
+    _remove_from_session_watchlist(mid)
+    return True
+
+
+def render_watchlist_toggle_button(
+    movie_id: int,
+    title: str,
+    watchlist: dict[int, dict[str, Any]],
+    *,
+    key_prefix: str,
+    region: str | None = None,
+    client: RecommenderAPIClient | None = None,
+) -> None:
+    mid = int(movie_id)
+    in_watchlist = mid in watchlist
+    label = "✓ In Watchlist" if in_watchlist else "+ Watchlist"
+    if st.button(label, key=f"{key_prefix}:{mid}"):
+        changed = (
+            persist_watchlist_remove(mid, client=client)
+            if in_watchlist
+            else persist_watchlist_add(mid, title, region=region, client=client)
+        )
+        if changed:
+            st.rerun()
 
 
 def persist_new_ratings(
@@ -277,6 +367,7 @@ def persist_new_ratings(
             return False
         current[int(movie_id)] = saved
         _clear_rating_widget_state(int(movie_id))
+        _remove_from_session_watchlist(int(movie_id))
 
     st.session_state[RATINGS_KEY] = current
     return True
@@ -306,6 +397,7 @@ def persist_rating_updates(
             return False
         current[int(movie_id)] = saved
         _clear_rating_widget_state(int(movie_id))
+        _remove_from_session_watchlist(int(movie_id))
 
     st.session_state[RATINGS_KEY] = current
     return True
@@ -459,6 +551,7 @@ def render_catalog_search(
         return
 
     st.caption(f"Showing {len(matches)} {'match' if len(matches) == 1 else 'matches'}")
+    watchlist = st.session_state.get(WATCHLIST_KEY, {})
     for movie in matches:
         movie_id = int(movie["movie_id"])
         search_rating_key = f"onboarding_search_rating:{movie_id}"
@@ -466,6 +559,13 @@ def render_catalog_search(
             with render_poster(movie, client):
                 st.markdown(f"**{movie['title']}**")
                 render_movie_metadata(movie)
+                render_watchlist_toggle_button(
+                    movie_id,
+                    movie["title"],
+                    watchlist,
+                    key_prefix="onboarding_search_watchlist",
+                    client=client,
+                )
                 if movie_id in ratings:
                     saved_rating = int(ratings[movie_id]["rating"])
                     st.session_state.setdefault(search_rating_key, saved_rating - 1)
@@ -696,6 +796,13 @@ def render_movie_card(
                         f"{evidence['training_rating_count']:,} ratings in the training data."
                     )
             render_card_rating(movie, genres, ratings, client=client)
+            render_watchlist_toggle_button(
+                int(movie["movie_id"]),
+                movie["title"],
+                st.session_state.get(WATCHLIST_KEY, {}),
+                key_prefix="onboarding_card_watchlist",
+                client=client,
+            )
 
 
 def _resolve_card_poster(
@@ -748,6 +855,48 @@ def community_metadata(
     }
 
 
+def _mount_recommendation_grid(component, *, key: str, data: dict[str, Any]):
+    try:
+        return component(
+            key=key,
+            data=data,
+            on_rating_change=lambda: None,
+            on_watchlist_change=lambda: None,
+        )
+    except TypeError:
+        return component(
+            key=key,
+            data=data,
+            on_rating_change=lambda: None,
+        )
+
+
+def _handle_grid_watchlist_event(
+    event: Any,
+    movies_by_id: dict[int, dict[str, Any]],
+    watchlist: dict[int, dict[str, Any]],
+    *,
+    region: str | None = None,
+    client: RecommenderAPIClient | None = None,
+) -> bool:
+    if not isinstance(event, dict):
+        return False
+    movie_id = event.get("movie_id")
+    action = event.get("action")
+    if type(movie_id) is not int or action not in {"add", "remove"}:
+        return False
+    movie = movies_by_id.get(movie_id)
+    if movie is None:
+        return False
+    if action == "add":
+        if movie_id in watchlist:
+            return False
+        return persist_watchlist_add(movie_id, str(movie["title"]), region=region, client=client)
+    if movie_id not in watchlist:
+        return False
+    return persist_watchlist_remove(movie_id, client=client)
+
+
 def render_community_shelf(client, ratings, *, region: str | None = None):
     active_region = (
         region
@@ -792,9 +941,12 @@ def render_community_shelf(client, ratings, *, region: str | None = None):
     except APIError:
         enriched_by_id = {}
 
+    watchlist = st.session_state.get(WATCHLIST_KEY, {})
     cards = []
+    movies_by_id = {}
     for movie in movies:
         movie_id = int(movie["movie_id"])
+        movies_by_id[movie_id] = movie
         enriched = enriched_by_id.get(movie_id, {})
         cards.append(
             {
@@ -809,13 +961,23 @@ def render_community_shelf(client, ratings, *, region: str | None = None):
                 "alternate_poster": alternate_poster(movie),
                 "user_rating": int(ratings[movie_id]["rating"]) if movie_id in ratings else None,
                 "can_rate": True,
+                "in_watchlist": movie_id in watchlist,
             }
         )
-    result = component(
+    result = _mount_recommendation_grid(
+        component,
         key="community_ranking",
         data={"community": True, "movies": cards, "description": description},
-        on_rating_change=lambda: None,
     )
+    if _handle_grid_watchlist_event(
+        getattr(result, "watchlist", None),
+        movies_by_id,
+        watchlist,
+        region=active_region,
+        client=client,
+    ):
+        st.rerun()
+
     event = getattr(result, "rating", None)
     if not isinstance(event, dict):
         return
@@ -942,6 +1104,7 @@ def render_dashboard(
         render_metrics(genres, ratings)
         return
 
+    watchlist = st.session_state.get(WATCHLIST_KEY, {})
     cards = []
     movies_by_id = {}
     for rank, movie in enumerate(movies, start=1):
@@ -967,13 +1130,14 @@ def render_dashboard(
                 "alternate_poster": alternate_poster(movie),
                 "user_rating": int(ratings[movie_id]["rating"]) if movie_id in ratings else None,
                 "can_rate": True,
+                "in_watchlist": movie_id in watchlist,
             }
         )
 
-    result = component(
+    result = _mount_recommendation_grid(
+        component,
         key="onboarding_recommendation_grid",
         data={"movies": cards},
-        on_rating_change=lambda: None,
     )
     st.caption(
         f"Scores estimate your rating out of 5 · Model {response.get('model_version', 'unknown')}"
@@ -981,6 +1145,16 @@ def render_dashboard(
     render_community_shelf(client, ratings)
     st.subheader("Your taste profile")
     render_metrics(genres, ratings)
+
+    if _handle_grid_watchlist_event(
+        getattr(result, "watchlist", None),
+        movies_by_id,
+        watchlist,
+        region=selected_region,
+        client=client,
+    ):
+        st.rerun()
+
     event = getattr(result, "rating", None)
     if not isinstance(event, dict):
         return
@@ -1001,6 +1175,106 @@ def render_dashboard(
         client=client,
     ):
         st.rerun()
+
+
+def render_watchlist(
+    client: RecommenderAPIClient,
+    ratings: dict[int, dict[str, Any]],
+    watchlist: dict[int, dict[str, Any]],
+) -> None:
+    st.html(
+        '<header class="taste-header"><h1>Watchlist</h1>'
+        "<p>Movies you want to watch next. Rate a film to move it to My Ratings.</p></header>"
+    )
+
+    active_region = (
+        st.session_state.get(REGION_INPUT_KEY)
+        or st.session_state.get(STREAMING_REGION_KEY)
+        or DEFAULT_REGION
+    )
+    if active_region not in SUPPORTED_REGIONS:
+        active_region = DEFAULT_REGION
+
+    items: list[dict[str, Any]]
+    if getattr(client, "token", None):
+        try:
+            response = client.get_watchlist(region=active_region)
+            raw_items = response.get("items")
+            if isinstance(raw_items, list):
+                items = raw_items
+                st.session_state[WATCHLIST_KEY] = watchlist_list_to_map(items)
+            else:
+                items = list(watchlist.values())
+        except APIError as error:
+            _handle_api_error(error, "Could not load your watchlist. Please try again.")
+            items = list(watchlist.values())
+    else:
+        items = list(watchlist.values())
+
+    if not items:
+        st.info(
+            "Your watchlist is empty. Save movies from Recommendations or Rate Movies to watch next."
+        )
+        col1, col2 = st.columns(2)
+        if len(ratings) >= MIN_RATINGS:
+            col1.button(
+                "Browse recommendations",
+                type="primary",
+                on_click=go_to,
+                args=("Recommendations",),
+                key="onboarding_watchlist_to_recs",
+            )
+            col2.button(
+                "Rate movies",
+                on_click=go_to,
+                args=("Rate Movies",),
+                key="onboarding_watchlist_to_rate",
+            )
+        else:
+            col1.button(
+                "Rate movies",
+                type="primary",
+                on_click=go_to,
+                args=("Rate Movies",),
+                key="onboarding_watchlist_to_rate",
+            )
+        return
+
+    st.metric("Saved to watch", len(items))
+    for item in items:
+        movie_id = int(item["movie_id"])
+        title = str(item["title"])
+        with st.container(border=True, key=f"watchlist_entry_{movie_id}"):
+            with render_poster(item, client):
+                st.subheader(title)
+                render_movie_metadata(item)
+                st.caption("Watched it? Rate now")
+                selected_star = st.feedback(
+                    "stars",
+                    key=f"onboarding_watchlist_rating:{movie_id}",
+                )
+                if selected_star is not None:
+                    chosen = selected_star + 1
+                    changed = save_or_update_card_rating(
+                        movie_id,
+                        title,
+                        chosen,
+                        ratings,
+                        client=client,
+                    )
+                    if (
+                        not changed
+                        and movie_id in ratings
+                        and int(ratings[movie_id]["rating"]) == chosen
+                    ):
+                        changed = persist_watchlist_remove(movie_id, client=client)
+                        _clear_rating_widget_state(movie_id)
+                    if changed:
+                        st.session_state.pop(PENDING_RATING_KEY, None)
+                        st.rerun()
+                if st.button("Remove", key=f"onboarding_watchlist_remove:{movie_id}"):
+                    if persist_watchlist_remove(movie_id, client=client):
+                        st.rerun()
 
 
 def render_my_ratings(
@@ -1111,6 +1385,7 @@ def main() -> None:
     )
     genres = st.session_state.get(GENRES_KEY, [])
     ratings = st.session_state.get(RATINGS_KEY, {})
+    watchlist = st.session_state.get(WATCHLIST_KEY, {})
 
     default_page = "Recommendations" if len(ratings) >= MIN_RATINGS else "Rate Movies"
     next_page = st.session_state.pop(NEXT_PAGE_KEY, None)
@@ -1130,6 +1405,8 @@ def main() -> None:
         render_onboarding(client, genres, ratings)
     elif page == "Recommendations":
         render_dashboard(client, genres, ratings)
+    elif page == "Watchlist":
+        render_watchlist(client, ratings, watchlist)
     else:
         render_my_ratings(genres, ratings, client=client)
 

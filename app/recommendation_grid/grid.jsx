@@ -119,7 +119,33 @@ export function StarRating({ movieId, title, userRating, canRate, onRate }) {
   );
 }
 
-export function MovieCard({ movie, onRate, featured = false }) {
+export function WatchlistToggle({ movieId, title, inWatchlist, onToggleWatchlist }) {
+  const [optimistic, setOptimistic] = useState(null);
+
+  useEffect(() => {
+    setOptimistic(null);
+  }, [movieId, inWatchlist]);
+
+  const isSaved = optimistic ?? Boolean(inWatchlist);
+
+  return (
+    <button
+      type="button"
+      className={isSaved ? "watchlist-button is-saved" : "watchlist-button"}
+      aria-pressed={isSaved ? "true" : "false"}
+      aria-label={isSaved ? `Remove ${title} from watchlist` : `Add ${title} to watchlist`}
+      onClick={() => {
+        const action = isSaved ? "remove" : "add";
+        setOptimistic(!isSaved);
+        onToggleWatchlist({ movie_id: movieId, title, action });
+      }}
+    >
+      {isSaved ? "✓ In Watchlist" : "+ Watchlist"}
+    </button>
+  );
+}
+
+export function MovieCard({ movie, onRate, onToggleWatchlist, featured = false }) {
   const [failedSources, setFailedSources] = useState([]);
   const poster = [movie.poster, movie.alternate_poster].find(url => url && !failedSources.includes(url));
   const metaParts = [
@@ -233,12 +259,20 @@ export function MovieCard({ movie, onRate, featured = false }) {
           canRate={movie.can_rate}
           onRate={onRate}
         />
+        {onToggleWatchlist && movie.can_watchlist !== false && typeof movie.in_watchlist === "boolean" && (
+          <WatchlistToggle
+            movieId={movie.movie_id}
+            title={movie.title}
+            inWatchlist={movie.in_watchlist}
+            onToggleWatchlist={onToggleWatchlist}
+          />
+        )}
       </div>
     </article>
   );
 }
 
-export function Shelf({ title, movies, onRate, description }) {
+export function Shelf({ title, movies, onRate, onToggleWatchlist, description }) {
   const rail = useRef(null);
   const [edges, setEdges] = useState({ back: false, forward: false });
   useEffect(() => {
@@ -279,7 +313,7 @@ export function Shelf({ title, movies, onRate, description }) {
       </header>
       {description && <p className="movie-meta">{description}</p>}
       <div className="rail" style={{"--columns": Math.min(5, movies.length)}} ref={rail} tabIndex={0} aria-label={title}>
-        {movies.map(movie => <MovieCard key={movie.movie_id} movie={movie} onRate={onRate} />)}
+        {movies.map(movie => <MovieCard key={movie.movie_id} movie={movie} onRate={onRate} onToggleWatchlist={onToggleWatchlist} />)}
       </div>
     </section>;
 }
@@ -296,13 +330,14 @@ export default function render({ parentElement, data, setTriggerValue }) {
 
   const movies = data?.movies ?? [];
   const onRate = rating => setTriggerValue("rating", rating);
+  const onToggleWatchlist = payload => setTriggerValue("watchlist", payload);
   if (data?.community) {
-    root.render(<Shelf title="Top rated on MovieLens" description={data.description} movies={movies} onRate={onRate} />);
+    root.render(<Shelf title="Top rated on MovieLens" description={data.description} movies={movies} onRate={onRate} onToggleWatchlist={onToggleWatchlist} />);
   } else {
     const [first, ...others] = movies;
     root.render(first ? <>
-      <MovieCard key={first.movie_id} movie={first} featured onRate={onRate} />
-      <Shelf title="More for you" movies={others} onRate={onRate} />
+      <MovieCard key={first.movie_id} movie={first} featured onRate={onRate} onToggleWatchlist={onToggleWatchlist} />
+      <Shelf title="More for you" movies={others} onRate={onRate} onToggleWatchlist={onToggleWatchlist} />
     </> : null);
   }
 }

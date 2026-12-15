@@ -33,8 +33,12 @@
 .star-rating .star-button.is-active { color:#e8ad60; opacity:1; transform:scale(1.1); }
 .star-rating svg { width:1.25rem; height:1.25rem; display:block; }
 .star-caption { font-size:.78rem; line-height:1.25; min-height:1.25em; opacity:.76; font-variant-numeric:tabular-nums; }
+.movie-grid .watchlist-button { width:100%; min-height:2rem; font-size:.8rem; line-height:1.25; padding:.35rem .7rem; text-align:center; border-color:currentColor; opacity:.88; transition:background .12s ease,border-color .12s ease,color .12s ease,opacity .12s ease; }
+.movie-grid .watchlist-button:hover { opacity:1; }
+.movie-grid .watchlist-button.is-saved { border-color:#e8ad60; color:#e8ad60; background:#e8ad6018; opacity:1; }
+.feature .watchlist-button { width:auto; }
 @media (prefers-reduced-motion: reduce) {
-  .star-rating .star-button { transition:none; }
+  .star-rating .star-button, .movie-grid .watchlist-button { transition:none; }
   .star-rating .star-button.is-active { transform:none; }
 }
 .feature { overflow:hidden; position:relative; display:grid; grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); align-items:center;

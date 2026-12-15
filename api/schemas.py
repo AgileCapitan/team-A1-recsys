@@ -212,6 +212,12 @@ class SavedRating(BaseModel):
     updated_at: str = Field(..., description="UTC ISO-8601 timestamp of the last rating update.")
 
 
+class SavedWatchlistItem(BaseModel):
+    movie_id: int = Field(..., gt=0, description="Unique identifier of the saved movie.")
+    title: str = Field(..., description="Title of the saved movie.")
+    added_at: str = Field(..., description="UTC ISO-8601 timestamp when saved to watchlist.")
+
+
 class UserProfileResponse(BaseModel):
     id: int = Field(..., gt=0, description="Internal unique user ID.")
     username: str = Field(..., description="Normalized account username.")
@@ -225,6 +231,10 @@ class UserProfileResponse(BaseModel):
         description="Saved streaming subscription services.",
     )
     ratings: list[SavedRating] = Field(default_factory=list, description="User's saved ratings.")
+    watchlist: list[SavedWatchlistItem] = Field(
+        default_factory=list,
+        description="Movies saved to the user's watchlist, newest first.",
+    )
 
 
 class AuthResponse(BaseModel):
@@ -283,3 +293,35 @@ class RatingsListResponse(BaseModel):
         default_factory=list,
         description="All movies rated by the authenticated user.",
     )
+
+
+class WatchlistCreateRequest(BaseModel):
+    movie_id: int = Field(..., gt=0, description="Movie ID to add to watchlist.")
+    title: str | None = Field(
+        default=None,
+        description="Optional movie title; resolved from catalog when omitted.",
+    )
+
+
+class WatchlistItemResponse(BaseModel):
+    movie_id: int = Field(..., gt=0, description="Unique identifier of the movie.")
+    title: str = Field(..., description="Title of the movie.")
+    added_at: str = Field(..., description="UTC ISO-8601 timestamp when saved to watchlist.")
+    genres: list[str] = Field(default_factory=list, description="Movie genres.")
+    release_year: int | None = Field(default=None, description="Movie release year.")
+    has_poster: bool = Field(default=False)
+    poster_url: str | None = Field(default=None, description="Optional public TMDB thumbnail URL.")
+    is_new_release: bool = Field(default=False)
+    directors: list[str] = Field(default_factory=list)
+    cast: list[str] = Field(default_factory=list)
+    runtime_minutes: int | None = Field(default=None)
+    overview: str | None = Field(default=None)
+    watch_providers: WatchProvidersInfo | None = Field(default=None)
+
+
+class WatchlistResponse(BaseModel):
+    items: list[WatchlistItemResponse] = Field(
+        default_factory=list,
+        description="Movies saved to the authenticated user's watchlist, newest first.",
+    )
+    count: int = Field(default=0, ge=0, description="Total number of saved watchlist items.")

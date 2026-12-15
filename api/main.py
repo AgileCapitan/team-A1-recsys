@@ -42,6 +42,9 @@ from api.schemas import (
     StreamingPreferencesResponse,
     StreamingPreferencesUpdateRequest,
     UserProfileResponse,
+    WatchlistCreateRequest,
+    WatchlistItemResponse,
+    WatchlistResponse,
     WatchProvidersInfo,
 )
 from src.serving.catalog_additions import load_addition_poster_urls
@@ -532,6 +535,122 @@ def delete_rating(
     except (OSError, sqlite3.Error) as exc:
         raise _db_unavailable(exc) from exc
     return RatingsListResponse(ratings=[SavedRating(**item) for item in remaining])
+
+
+def _enrich_watchlist_item(
+    item: dict[str, Any],
+    *,
+    region: str,
+    predictor: BasePredictor | None = None,
+) -> WatchlistItemResponse:
+    movie_id = int(item["movie_id"])
+    catalog = getattr(getattr(predictor, "new_user_recommender", None), "catalog", None)
+    entry = catalog.get(movie_id) if isinstance(catalog, dict) else None
+    title = str(item.get("title") or "").strip()
+    if not title or title == f"Movie {movie_id}":
+        title = (
+            _resolve_movie_title(movie_id, title or None, predictor)
+            if predictor
+            else f"Movie {movie_id}"
+        )
+    return WatchlistItemResponse(
+        movie_id=movie_id,
+        title=title,
+        added_at=str(item["added_at"]),
+        genres=list(entry.get("genres") or []) if entry else [],
+        release_year=entry.get("release_year") if entry else None,
+        is_new_release=bool(entry.get("is_new_release", False)) if entry else False,
+        **_poster_fields(movie_id, predictor=predictor),
+        **_metadata_fields(movie_id, predictor=predictor),
+        **_watch_provider_field(movie_id, region=region, predictor=predictor),
+    )
+
+
+@app.get(
+    "/watchlist",
+    response_model=WatchlistResponse,
+    tags=["Watchlist"],
+    summary="List all movies on the authenticated user's watchlist",
+)
+def get_watchlist(
+    region: str | None = Query(
+        default=None,
+        description="Optional ISO region override for watch providers; defaults to user's saved region or DE.",
+    ),
+    current_user: dict[str, Any] = Depends(get_current_user),
+    store: UserStore = Depends(get_user_store),
+    predictor: BasePredictor = Depends(get_predictor),
+):
+    resolved_region = _resolve_region(
+        region if region is not None else current_user.get("streaming_region", DEFAULT_REGION)
+    )
+    try:
+        raw_items = store.list_watchlist(current_user["id"])
+    except (OSError, sqlite3.Error) as exc:
+        raise _db_unavailable(exc) from exc
+    enriched = [
+        _enrich_watchlist_item(item, region=resolved_region, predictor=predictor)
+        for item in raw_items
+    ]
+    return WatchlistResponse(items=enriched, count=len(enriched))
+
+
+@app.post(
+    "/watchlist",
+    response_model=WatchlistItemResponse,
+    tags=["Watchlist"],
+    summary="Add a movie to the authenticated user's watchlist",
+)
+def add_watchlist_item(
+    request: WatchlistCreateRequest,
+    response: Response,
+    region: str | None = Query(
+        default=None,
+        description="Optional ISO region override for watch providers; defaults to user's saved region or DE.",
+    ),
+    current_user: dict[str, Any] = Depends(get_current_user),
+    store: UserStore = Depends(get_user_store),
+    predictor: BasePredictor = Depends(get_predictor),
+):
+    resolved_region = _resolve_region(
+        region if region is not None else current_user.get("streaming_region", DEFAULT_REGION)
+    )
+    title = _resolve_movie_title(request.movie_id, request.title, predictor)
+    try:
+        saved, created = store.add_to_watchlist(current_user["id"], request.movie_id, title)
+    except ValueError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except (OSError, sqlite3.Error) as exc:
+        raise _db_unavailable(exc) from exc
+
+    response.status_code = status.HTTP_201_CREATED if created else status.HTTP_200_OK
+    return _enrich_watchlist_item(saved, region=resolved_region, predictor=predictor)
+
+
+@app.delete(
+    "/watchlist/{movie_id}",
+    tags=["Watchlist"],
+    summary="Remove a movie from the authenticated user's watchlist",
+    status_code=status.HTTP_204_NO_CONTENT,
+)
+def delete_watchlist_item(
+    movie_id: int = FastPath(..., gt=0, description="Movie ID to remove from watchlist"),
+    current_user: dict[str, Any] = Depends(get_current_user),
+    store: UserStore = Depends(get_user_store),
+):
+    try:
+        removed = store.remove_from_watchlist(current_user["id"], movie_id)
+    except (OSError, sqlite3.Error) as exc:
+        raise _db_unavailable(exc) from exc
+    if not removed:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=f"Movie {movie_id} is not in your watchlist.",
+        )
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @app.post(
