@@ -12,6 +12,7 @@ except ModuleNotFoundError:  # When launched directly from app/
 
 RATINGS_KEY = "onboarding_saved_ratings"
 GENRES_KEY = "onboarding_genres"
+WATCHLIST_KEY = "onboarding_watchlist"
 STREAMING_REGION_KEY = "onboarding_streaming_region"
 STREAMING_PROVIDERS_KEY = "onboarding_streaming_providers"
 AUTH_KEY = "auth_username"
@@ -43,6 +44,18 @@ def ratings_list_to_map(items: list[dict[str, Any]]) -> dict[int, dict[str, Any]
         if item.get("predicted_rating") is not None:
             entry["predicted_rating"] = float(item["predicted_rating"])
         mapped[movie_id] = entry
+    return mapped
+
+
+def watchlist_list_to_map(items: list[dict[str, Any]]) -> dict[int, dict[str, Any]]:
+    mapped: dict[int, dict[str, Any]] = {}
+    for item in items:
+        movie_id = int(item["movie_id"])
+        mapped[movie_id] = {
+            "movie_id": movie_id,
+            "title": str(item["title"]),
+            "added_at": str(item.get("added_at", "")),
+        }
     return mapped
 
 
@@ -129,6 +142,26 @@ def delete_rating(
     return ratings_list_to_map(response.get("ratings", []))
 
 
+def add_to_watchlist(
+    movie_id: int,
+    title: str | None = None,
+    *,
+    region: str | None = None,
+    client: RecommenderAPIClient | None = None,
+) -> dict[str, Any]:
+    api = client or get_api_client()
+    return api.add_to_watchlist(movie_id, title=title, region=region)
+
+
+def remove_from_watchlist(
+    movie_id: int,
+    *,
+    client: RecommenderAPIClient | None = None,
+) -> None:
+    api = client or get_api_client()
+    api.remove_from_watchlist(movie_id)
+
+
 def clear_onboarding_state() -> None:
     for key in list(st.session_state):
         if key.startswith("onboarding_"):
@@ -142,12 +175,14 @@ def sign_in(
     ratings: dict[int, dict[str, Any]],
     streaming_region: str = "DE",
     streaming_providers: list[str] | None = None,
+    watchlist: dict[int, dict[str, Any]] | None = None,
 ) -> None:
     clear_onboarding_state()
     st.session_state[AUTH_KEY] = username
     st.session_state[AUTH_TOKEN_KEY] = token
     st.session_state[GENRES_KEY] = list(genres)
     st.session_state[RATINGS_KEY] = dict(ratings)
+    st.session_state[WATCHLIST_KEY] = dict(watchlist or {})
     st.session_state[STREAMING_REGION_KEY] = streaming_region or "DE"
     st.session_state[STREAMING_PROVIDERS_KEY] = list(streaming_providers or [])
     st.rerun()
@@ -175,6 +210,7 @@ def _apply_auth_response(response: dict[str, Any]) -> None:
         ratings_list_to_map(user.get("ratings", [])),
         streaming_region=str(user.get("streaming_region") or "DE"),
         streaming_providers=list(user.get("streaming_providers") or []),
+        watchlist=watchlist_list_to_map(user.get("watchlist", [])),
     )
 
 

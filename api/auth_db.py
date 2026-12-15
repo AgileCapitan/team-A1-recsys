@@ -154,6 +154,24 @@ class UserStore:
             )
             """
         )
+        connection.execute(
+            """
+            CREATE TABLE IF NOT EXISTS watchlist (
+                user_id INTEGER NOT NULL,
+                movie_id INTEGER NOT NULL,
+                title TEXT NOT NULL,
+                added_at TEXT NOT NULL,
+                PRIMARY KEY (user_id, movie_id),
+                FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+            )
+            """
+        )
+        connection.execute(
+            """
+            CREATE INDEX IF NOT EXISTS idx_watchlist_user_added
+            ON watchlist (user_id, added_at DESC, movie_id ASC)
+            """
+        )
 
     def ensure_schema(self) -> None:
         with self._schema_lock:
@@ -312,7 +330,27 @@ class UserStore:
             "streaming_region": streaming_region,
             "streaming_providers": streaming_providers,
             "ratings": self._load_ratings(connection, user_id),
+            "watchlist": self._load_watchlist(connection, user_id),
         }
+
+    def _load_watchlist(self, connection: sqlite3.Connection, user_id: int) -> list[dict[str, Any]]:
+        rows = connection.execute(
+            """
+            SELECT movie_id, title, added_at
+            FROM watchlist
+            WHERE user_id = ?
+            ORDER BY added_at DESC, movie_id ASC
+            """,
+            (user_id,),
+        ).fetchall()
+        return [
+            {
+                "movie_id": int(row["movie_id"]),
+                "title": str(row["title"]),
+                "added_at": str(row["added_at"]),
+            }
+            for row in rows
+        ]
 
     def register_user(self, username: str, password: str) -> tuple[str, dict[str, Any]]:
         normalized = validate_username(username)
@@ -342,6 +380,7 @@ class UserStore:
                 "streaming_region": DEFAULT_REGION,
                 "streaming_providers": [],
                 "ratings": [],
+                "watchlist": [],
             }
         return token, profile
 
@@ -440,6 +479,64 @@ class UserStore:
             )
         return normalized_region, cleaned_providers
 
+    def list_watchlist(self, user_id: int) -> list[dict[str, Any]]:
+        with self._connect() as connection:
+            return self._load_watchlist(connection, int(user_id))
+
+    def add_to_watchlist(
+        self,
+        user_id: int,
+        movie_id: int,
+        title: str,
+    ) -> tuple[dict[str, Any], bool]:
+        if movie_id <= 0:
+            raise ValueError("movie_id must be a positive integer.")
+
+        clean_title = title.strip() or f"Movie {movie_id}"
+        now = _utc_now().astimezone(UTC).isoformat()
+        with self._connect() as connection:
+            existing = connection.execute(
+                """
+                SELECT movie_id, title, added_at
+                FROM watchlist
+                WHERE user_id = ? AND movie_id = ?
+                """,
+                (int(user_id), int(movie_id)),
+            ).fetchone()
+            if existing is not None:
+                return (
+                    {
+                        "movie_id": int(existing["movie_id"]),
+                        "title": str(existing["title"]),
+                        "added_at": str(existing["added_at"]),
+                    },
+                    False,
+                )
+
+            connection.execute(
+                """
+                INSERT INTO watchlist (user_id, movie_id, title, added_at)
+                VALUES (?, ?, ?, ?)
+                """,
+                (int(user_id), int(movie_id), clean_title, now),
+            )
+        return (
+            {
+                "movie_id": int(movie_id),
+                "title": clean_title,
+                "added_at": now,
+            },
+            True,
+        )
+
+    def remove_from_watchlist(self, user_id: int, movie_id: int) -> bool:
+        with self._connect() as connection:
+            cursor = connection.execute(
+                "DELETE FROM watchlist WHERE user_id = ? AND movie_id = ?",
+                (int(user_id), int(movie_id)),
+            )
+            return cursor.rowcount > 0
+
     def list_ratings(self, user_id: int) -> list[dict[str, Any]]:
         with self._connect() as connection:
             return self._load_ratings(connection, int(user_id))
@@ -482,6 +579,10 @@ class UserStore:
                     updated_at = excluded.updated_at
                 """,
                 (int(user_id), int(movie_id), clean_title, int(rating), predicted_rating, now),
+            )
+            connection.execute(
+                "DELETE FROM watchlist WHERE user_id = ? AND movie_id = ?",
+                (int(user_id), int(movie_id)),
             )
             row = connection.execute(
                 """
@@ -538,6 +639,10 @@ class UserStore:
                 WHERE user_id = ? AND movie_id = ?
                 """,
                 (int(rating), next_title, next_predicted, now, int(user_id), int(movie_id)),
+            )
+            connection.execute(
+                "DELETE FROM watchlist WHERE user_id = ? AND movie_id = ?",
+                (int(user_id), int(movie_id)),
             )
         return {
             "movie_id": int(movie_id),
