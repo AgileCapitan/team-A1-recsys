@@ -189,7 +189,12 @@ export function StarRating({
         </div>
         {trailing}
       </div>
-      {captionText && <span className="star-caption">{captionText}</span>}
+      <span
+        className={captionText ? "star-caption" : "star-caption is-empty"}
+        aria-hidden={captionText ? undefined : "true"}
+      >
+        {captionText || "\u00A0"}
+      </span>
     </div>
   );
 }
@@ -593,9 +598,13 @@ export function MovieCard({
       <div className="movie-details">
         <h3 title={movie.title}>{cleanTitle}</h3>
         <div className="card-subrow">
-          <span className="card-subtext">{subParts.join(" · ") || "Film"}</span>
+          <span className="card-subtext" title={subParts.join(" · ") || "Film"}>
+            {subParts.join(" · ") || "Film"}
+          </span>
           {primaryStream && (
-            <span className={providerClass(primaryStream)}>{primaryStream}</span>
+            <span className={providerClass(primaryStream)} title={primaryStream}>
+              {primaryStream}
+            </span>
           )}
         </div>
         <StarRating
