@@ -1,0 +1,118 @@
+name: Export App Ratings
+
+# Snapshot the app's saved ratings on the Oracle VM and publish them, merged with MovieLens,
+# as the next versioned B2 training dataset (#122). Called daily by "Train Recommender"
+# before dataset discovery; can also be run by hand against a test prefix.
+
+on:
+  workflow_call:
+    inputs:
+      root:
+        description: "Versioned dataset root in B2"
+        type: string
+        default: processed/movielens-1m/
+      publish:
+        description: "Publish when the ratings changed (otherwise dry run)"
+        type: boolean
+        default: false
+    outputs:
+      status:
+        description: "published, unchanged or dry_run"
+        value: ${{ jobs.export.outputs.status }}
+  workflow_dispatch:
+    inputs:
+      root:
+        description: "Versioned dataset root in B2 (keep a test/ prefix for trials)"
+        type: string
+        default: test/noe/app-export/
+      publish:
+        description: "Publish when the ratings changed (otherwise dry run)"
+        type: boolean
+        default: false
+  # TEMPORARY (remove before merging): lets the feature branch run a trial export to the
+  # test/ prefix, because workflow_dispatch only becomes available once the file is on main.
+  push:
+    branches: [feat/122-export-app-ratings]
+    paths:
+      - .github/workflows/export-app-ratings.yml
+      - src/data/app_ratings_snapshot.py
+      - src/data/export_app_ratings.py
+
+permissions:
+  contents: read
+
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      status: ${{ steps.export.outputs.status }}
+    env:
+      ROOT: ${{ inputs.root || 'test/noe/app-export/' }}
+      PUBLISH: ${{ (github.event_name == 'push' || inputs.publish) && 'true' || 'false' }}
+      B2_BUCKET: ${{ vars.B2_BUCKET }}
+      B2_ENDPOINT: ${{ vars.B2_ENDPOINT }}
+      B2_REGION: ${{ vars.B2_REGION }}
+      B2_KEY_ID: ${{ secrets.B2_KEY_ID }}
+      B2_APPLICATION_KEY: ${{ secrets.B2_APPLICATION_KEY }}
+    steps:
+      - name: Only scheduled training may publish the production dataset
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
+        run: |
+          case "$ROOT" in
+            test/*) ;;
+            *) echo "::error::Manual runs must use a test/ prefix, not '$ROOT'."; exit 1 ;;
+          esac
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: python -m pip install -r requirements.txt
+
+      - name: Snapshot saved ratings on the Oracle VM (ratings table only)
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+        run: |
+          SSH_KEY_FILE=$(mktemp)
+          trap 'rm -f "$SSH_KEY_FILE"' EXIT
+          printf '%s\n' "$VM_SSH_KEY" > "$SSH_KEY_FILE"
+          chmod 600 "$SSH_KEY_FILE"
+          SSH_OPTS="-i $SSH_KEY_FILE -o StrictHostKeyChecking=accept-new"
+
+          ssh $SSH_OPTS "$VM_USER@$VM_HOST" \
+            'cd ~/team-A1-recsys 2>/dev/null || cd team-A1-recsys; docker compose exec -T backend python -' \
+            < src/data/app_ratings_snapshot.py > "$RUNNER_TEMP/app-ratings.sqlite3"
+
+          rows=$(python -c 'import sqlite3, sys; print(sqlite3.connect(sys.argv[1]).execute("SELECT COUNT(*) FROM ratings").fetchone()[0])' "$RUNNER_TEMP/app-ratings.sqlite3")
+          echo "Snapshot contains $rows saved app ratings."
+
+      - name: Build, validate and publish the dataset
+        id: export
+        run: |
+          args=(--db "$RUNNER_TEMP/app-ratings.sqlite3" --root "$ROOT" --output-dir "$RUNNER_TEMP/app-export")
+          if [[ "$PUBLISH" == "true" ]]; then args+=(--publish); fi
+          python -m src.data.export_app_ratings "${args[@]}" | tee "$RUNNER_TEMP/export.json"
+
+          status=$(python -c 'import json, sys; print(json.load(open(sys.argv[1]))["status"])' "$RUNNER_TEMP/export.json")
+          echo "status=$status" >> "$GITHUB_OUTPUT"
+          {
+            echo "### App ratings export: \`$status\`"
+            echo '```json'
+            cat "$RUNNER_TEMP/export.json"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Report a failed export
+        if: failure()
+        run: |
+          echo "::error::App ratings export failed. No new complete version was published; the previous complete dataset version is still the latest."
+          echo "App ratings export failed; training keeps the previous complete dataset version." >> "$GITHUB_STEP_SUMMARY"

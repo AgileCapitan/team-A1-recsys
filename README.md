@@ -171,6 +171,38 @@ already holds a release: changed output goes to a new prefix such as
 The tests in `tests/test_prepare_movielens.py` use an in-memory S3 client and
 need no credentials.
 
+### Publishing saved app ratings for retraining (US5.2-T2, #122)
+
+Every day, before training, the **Train Recommender** workflow runs **Export App
+Ratings** (`.github/workflows/export-app-ratings.yml`):
+
+1. Over SSH, `src/data/app_ratings_snapshot.py` runs inside the backend
+   container. It opens the app database read-only and copies only the ratings
+   table (`user_id, movie_id, title, rating, updated_at`). Accounts, password
+   hashes, sessions, preferences and watchlists never leave the VM.
+2. `python -m src.data.export_app_ratings` rebuilds the dataset from the
+   original MovieLens files in `raw/movielens-1m/` plus that snapshot. App
+   users get pseudonymous training IDs (`10,000,000 + app user id`) that never
+   collide with MovieLens IDs. Rows keep the trainer's schema. TMDB movies
+   rated in the app are added to `movies.csv`, with their title and genres taken
+   from the latest `catalog/tmdb-additions/vN.json`. Earlier exports are never
+   reused, so edits and deletions apply and no row is duplicated.
+3. If the result is identical to the latest release, nothing is published
+   (`unchanged`). Otherwise it is published as the next
+   `processed/movielens-1m/vN/` (manifest last) and verified against its
+   manifest. Training then picks it up as the latest release.
+
+If the export fails, the workflow reports it, training does not run, and the
+previous complete version stays the latest. A partial upload has no manifest,
+so it is ignored. For a trial run, start the workflow by hand with a `test/`
+root (for example `test/noe/app-export/`): manual runs cannot publish to
+`processed/`. Locally, with a SQLite file and the `B2_*` variables:
+
+```bash
+python -m src.data.export_app_ratings --db snapshot.sqlite3            # dry run
+python -m src.data.export_app_ratings --db snapshot.sqlite3 --publish  # publish if changed
+```
+
 ### Staging serving artifacts to Oracle VM (US6.1-T3)
 
 Versioned model artifacts are stored in B2 under `models/` and staged onto the

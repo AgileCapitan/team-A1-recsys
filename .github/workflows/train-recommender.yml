@@ -26,12 +26,26 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # Daily: publish the app's saved ratings as the next dataset version before discovery (#122).
+  export-app-ratings:
+    if: github.event_name == 'schedule'
+    uses: ./.github/workflows/export-app-ratings.yml
+    with:
+      root: processed/movielens-1m/
+      publish: true
+    secrets: inherit
+
   train:
+    needs: export-app-ratings
+    # A failed export blocks training, so a changed rating set is never silently skipped.
     if: >-
-      github.event_name != 'workflow_run' ||
-      (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push' &&
-       github.event.workflow_run.head_repository.full_name == github.repository)
+      always() &&
+      needs.export-app-ratings.result != 'failure' &&
+      needs.export-app-ratings.result != 'cancelled' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.event == 'push' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
