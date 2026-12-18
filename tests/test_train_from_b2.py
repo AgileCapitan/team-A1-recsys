@@ -51,6 +51,13 @@ def test_trains_only_without_matching_finished_run(monkeypatch, tmp_path):
     tracking = Mock()
     tracking.search_runs.side_effect = [[], [Mock()], [Mock()]]
     monkeypatch.setattr(train_from_b2, "MlflowClient", Mock(return_value=tracking))
+    result = tracking.get_run.return_value
+    result.data.tags = {"quality_completed": "revision", "quality_status": "first_baseline"}
+    result.data.metrics = {
+        f"{candidate}_{metric}_at_10": 0.1
+        for candidate in ("popularity", "mf")
+        for metric in ("precision", "recall", "ndcg")
+    }
     monitor = Mock()
     monkeypatch.setattr(train_from_b2, "monitor_run", monitor)
     trainer = Mock()

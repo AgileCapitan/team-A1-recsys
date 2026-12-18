@@ -12,7 +12,7 @@ from mlflow import MlflowClient
 from src.data.storage import PROCESSED_PREFIX, StorageSettings, download, make_client, sha256_hex
 from src.models.batch_recommend import train_and_save
 from src.models.mlflow_config import load_params
-from src.models.quality_monitor import monitor_run
+from src.models.quality_monitor import monitor_run, report
 
 DATASET_PREFIX = PROCESSED_PREFIX.rsplit("/", 2)[0] + "/"
 MANIFEST_KEY = re.compile(rf"{re.escape(DATASET_PREFIX)}v([1-9][0-9]*)/manifest\.json")
@@ -86,6 +86,15 @@ def train_from_b2(artifact: Path, trainer_digest: str, commit: str, monitor_dige
         ratings["sha256"],
         monitor_digest,
     )
+
+    result = tracking.get_run(existing[0].info.run_id)
+    if result.data.tags.get("quality_completed") != monitor_digest:
+        raise RuntimeError("Shared MLflow did not confirm the requested evaluation revision")
+    report(f"Shared MLflow run {result.info.run_id} · {result.data.tags['quality_status']}")
+    for candidate in ("popularity", "mf"):
+        for metric in ("precision", "recall", "ndcg"):
+            name = f"{candidate}_{metric}_at_10"
+            report(f"{name} = {result.data.metrics[name]:.8f}")
 
 
 if __name__ == "__main__":
