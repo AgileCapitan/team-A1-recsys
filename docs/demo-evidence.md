@@ -19,3 +19,14 @@ Reviewed the course guide (page 3) against main at `6b3c881` on Dec 18. [Product
 - **#18 / #42.** The scheduled path discovers the highest published B2 version. Its identity includes dataset URI, manifest digest and trainer digest. The root DVC pipeline prepares data through features. The scheduled job in this PR uses a separate DVC stage to check B2 and train/evaluate against its verified manifest. The first shared run after merge is still pending. Alan deferred #122 (publishing app ratings).
 - **#38–40 / #109.** Main before this PR contains the consumer and its contract in `docs/champion-release.md`. The registry producer, promotion policy and live evidence for a champion handoff still need verification. Keep release gated pending an approved handoff.
 - **#98.** `tests/test_api_auth_ratings.py` covers isolation, persistence and watched filtering. `tests/test_my_ratings.py` covers login and editing. `tests/test_star_ratings_ui.py` exercises rating actions and refresh. Compose mounts `onboarding-data:/app/user-data` for the backend SQLite database. An observed Oracle container-restart persistence check remains outstanding.
+
+## Full MovieLens benchmark
+
+On the repository's `compressed_data.csv.gz`, the automated evaluator reproduced all six saved notebook scores to four decimal places. At the Unix timestamp cutoff 975768738, there were 800,164 training rows and 200,045 holdout rows. Of those holdout rows, 104,452 involved known users and movies. The averages cover 1,122 users with relevant held-out ratings.
+
+| Candidate | Precision@10 | Recall@10 | NDCG@10 |
+|---|---:|---:|---:|
+| Popularity | 0.1995 | 0.0493 | 0.2144 |
+| Matrix factorization | 0.1280 | 0.0361 | 0.1394 |
+
+The fresh-release fixture in `tests/test_retraining_releases.py` drives the trainer and evaluator with fake B2 and local SQLite-backed MLflow. The first release creates a finished model run and six metrics. The second invocation reads only the unchanged manifest. Publishing the next release creates a second model run and initializes a baseline for its new holdout.
