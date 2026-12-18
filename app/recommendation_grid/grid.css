@@ -179,7 +179,8 @@
   min-height:1.4rem;
 }
 .card-subtext {
-  min-width:0;
+  flex:1 1 auto;
+  min-width:3.2rem;
   white-space:nowrap;
   overflow:hidden;
   text-overflow:ellipsis;
@@ -196,6 +197,14 @@
   line-height:1.25;
   white-space:nowrap;
   flex-shrink:0;
+}
+.card-subrow .provider-pill {
+  display:block;
+  flex:0 1 auto;
+  min-width:0;
+  max-width:54%;
+  overflow:hidden;
+  text-overflow:ellipsis;
 }
 .provider-netflix { background:rgba(229,9,20,0.2); color:#ff747c; }
 .provider-prime { background:rgba(0,168,225,0.2); color:#66d0ff; }
@@ -268,11 +277,19 @@
 .feature .star-rating svg,
 .modal-card .star-rating svg { width:1.2rem; height:1.2rem; }
 .star-caption {
+  display:block;
   font-size:.73rem;
-  line-height:1.2;
-  min-height:1.2em;
+  line-height:1.25;
+  height:1.25em;
+  min-height:1.25em;
   color:#a6a096;
   font-variant-numeric:tabular-nums;
+  white-space:nowrap;
+  overflow:hidden;
+  text-overflow:ellipsis;
+}
+.star-caption.is-empty {
+  visibility:hidden;
 }
 .details-link {
   border:0;
@@ -395,6 +412,7 @@
 }
 .hero-rate-pill .star-caption {
   white-space:nowrap;
+  min-width:4.5rem;
 }
 .btn-outline {
   display:inline-flex;

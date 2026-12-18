@@ -62,6 +62,13 @@ def test_editorial_grid_jsx_and_css_redesign_contracts():
     assert ".modal-backdrop" in css
     assert ".modal-card" in css
 
+    # Zero-jitter star hover & long provider pill truncation guards
+    assert "{captionText && <span" not in jsx
+    assert "star-caption is-empty" in jsx
+    assert ".star-caption.is-empty" in css
+    assert ".card-subrow .provider-pill" in css
+    assert "text-overflow:ellipsis" in css
+
 
 def test_login_mosaic_posters_returns_curated_urls():
     posters = onboarding_auth._login_mosaic_posters()
