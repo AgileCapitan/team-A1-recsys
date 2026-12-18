@@ -1,39 +1,16 @@
-# Evaluated champion release (#109)
+# Evaluated champion release
 
-This is the release consumer for #29–30 and #38–40. It does not evaluate,
-register, choose, or promote a model. It resolves `champion` to a registry
-version and source run, validates upstream evaluation evidence, publishes that
-run's exact serving bundle, and calls the existing
-`src.serving.stage_artifacts upload --deploy` path into Oracle staging (#92).
+The gated **Release evaluated champion** workflow selects a ranking method from completed offline evaluations, registers the exact full-data serving bundle in shared MLflow, then invokes the #109 publisher. The two methods share one joblib bundle. Its registry version, source run, checksum and selected ranking method together identify the champion.
 
-## Dependency status
+## Selection and evidence
 
-Inspected `main` at `0af67d0`, issues #109, #29–30 and #38–40, and merged PRs
-#99, #107, #108 and #110. The current trainer logs training statistics and
-`model/movielens-v1.joblib`, with a `model_version` tag and dataset provenance.
-It does not log held-out selection results or create a registered version.
-The notebook computes Precision@10, Recall@10 and NDCG@10 using a chronological
-holdout; it does not implement a registry promotion or an incumbent retention
-rule. No registry producer/loader exists on this main, and #38–40 have no
-assignee. No new owner is assigned here.
+The primary metric is macro-averaged NDCG@10. It rewards placing relevant held-out movies near the top of the ten results shown to a user. Candidates must have finished training and completed the same quality protocol on the same ratings and cohort. The selector bootstraps from existing monitored runs, including the first shared baseline from #161. A candidate-method tie favors popularity. A comparable incumbent stays champion on a tie or a worse score. A different evaluation cohort or monitor revision requires comparable evidence before replacing an incumbent.
 
-The primary metric, K, retention/tie rule, and registry/promotion ownership
-remain dependencies. The contract below is a proposed, tested handoff for
-those tasks, not a claim that the evaluator already emits it. Keep
-`CHAMPION_RELEASE_ENABLED` unset until the producers and project decisions
-are agreed. A missing decision, missing metric, failed run, or provenance
-mismatch fails before model publication or deployment.
+For the initial v2 baseline, popularity scored 0.21443320 and matrix factorization scored 0.13944092. Those scores favor popularity if v2 remains the eligible cohort at bootstrap. The workflow reads current MLflow evidence at execution time. Before promotion it verifies the source ratings checksum and reconstructs the chronological holdout to validate the stored cohort fingerprint and cutoff and record a checksum of the held-out rows. The selected artifact is the source run's original full-data bundle. The offline ranking scores come from separately fitted train-only candidates.
 
-The existing deployed candidate is from run
-`642458df9a7a4369a352845619dd0c09`; its artifact is
-`model/movielens-v1.joblib`. The separate candidate-copy branch uses
-`models/candidates/642458df9a7a4369a352845619dd0c09/movielens-v1.joblib`.
-Neither this run nor a completed training run is evidence of a winning
-held-out comparison. Do not bootstrap a promotion from that fact. Development
-and release tests use fixture bundles and local MLflow, with no live alias,
-production object, or VM changes.
+The producer records a separate MLflow evaluation run and registers the exact joblib artifact URI. It finishes the decision record before assigning the champion alias. The publisher validates that record and sends the winning method and immutable model/catalog identity to staging. The known-user recommendation endpoint loads the staged method, and `/health` reports it. New-user recommendations continue using their existing onboarding path.
 
-## Proposed producer contract
+## Registry and release contract
 
 The registry producer registers the **exact raw `.joblib`**, rather than a
 pyfunc directory or a newly serialized model. Its immutable version has:
@@ -42,6 +19,7 @@ pyfunc directory or a newly serialized model. Its immutable version has:
 - `source`: `runs:/<run_id>/<artifact_path>` or
   `<source_run.info.artifact_uri>/<artifact_path>`.
 - Version tag `release.evaluation_run_id`: a separate, finished evaluation run.
+- Version tag `release.ranking_method`: the winning method, `mf` or `popularity`, matching the decision.
 - Alias `champion`: set by the upstream producer only after evaluation.
 
 The evaluation run logs the agreed primary metric to MLflow metrics and writes
@@ -57,6 +35,7 @@ by the producer; the consumer supplies no metric or policy default):
 | `source_run_id` | Exact source training run ID |
 | `model_artifact` | Canonical run-relative `.joblib` path |
 | `model_sha256` | SHA-256 of the evaluated serving bundle's bytes |
+| `ranking_method` | Winning known-user method, matching the registry tag |
 | `bundle_version` | Original bundle `model_version`, equal to source run's tag |
 | `evaluation.primary_metric` | Name of the agreed metric logged on the evaluation run |
 | `evaluation.k` | Agreed positive integer K |
@@ -80,12 +59,7 @@ upstream provenance solution; this consumer does not guess one.
 
 ## Operation and records
 
-After agreement, set repository variable `CHAMPION_REGISTERED_MODEL` to the
-agreed registered name and `CHAMPION_RELEASE_ENABLED=true`. The **Release
-evaluated champion** workflow polls every 15 minutes and can be manually
-retried. It never runs on a training completion event. GitHub may delay
-scheduled jobs; this is polling, not an MLflow webhook. Enable it only after
-this PR's workflow inputs have reached main.
+After rollout approval, configure `CHAMPION_REGISTERED_MODEL` with the agreed MLflow registry name and set `CHAMPION_RELEASE_ENABLED=true`. The same gate covers selection, alias assignment, publication and deployment dispatch. The workflow runs after successful training, on its existing 15-minute polling schedule, or on manual dispatch. The poll reconciles a missed training event or a partial release. Its concurrency group serializes the producer and consumer.
 
 It uses the existing B2 variables/secrets and authenticated MLflow variables
 and password from #108. `GITHUB_TOKEN` has `actions: write` for the existing

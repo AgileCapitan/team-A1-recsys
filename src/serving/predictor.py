@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import logging
 import os
 from abc import ABC, abstractmethod
@@ -91,7 +92,11 @@ class ModelPredictor(BasePredictor):
         max_cold_start_slots: int = DEFAULT_MAX_COLD_START_SLOTS,
         metadata_path: str | Path | None = None,
         watch_providers_path: str | Path | None = None,
+        ranking_method: str = "mf",
     ) -> None:
+        if ranking_method not in ("mf", "popularity"):
+            raise ValueError(f"Unknown champion ranking method: {ranking_method!r}")
+        self.ranking_method = ranking_method
         self.model_path = Path(model_path)
         bundle = joblib.load(self.model_path)
         if not isinstance(bundle, dict):
@@ -175,7 +180,7 @@ class ModelPredictor(BasePredictor):
         region: str = DEFAULT_REGION,
         providers: list[str] | None = None,
     ) -> list[dict[str, Any]]:
-        """Rank unseen movies for an existing user (MF) or unknown user (popularity)."""
+        """Rank unseen movies for an existing user with the staged method, using popularity for unknown users."""
         if top_k < 1:
             return []
 
@@ -201,7 +206,7 @@ class ModelPredictor(BasePredictor):
             model=self.model,
             popularity=self.popularity,
             history=self.history,
-            method="mf",
+            method=self.ranking_method,
         )
 
         results: list[dict[str, Any]] = []
@@ -214,7 +219,9 @@ class ModelPredictor(BasePredictor):
                 if meta is None or selected_genres.isdisjoint(meta["genres"]):
                     continue
             formatted_score = (
-                clamp_predicted_rating(float(score)) if is_known_user else float(score)
+                clamp_predicted_rating(float(score))
+                if is_known_user and self.ranking_method == "mf"
+                else float(score)
             )
             results.append(self._format_movie(mid, formatted_score))
             if len(results) >= top_k:
@@ -404,7 +411,13 @@ def create_predictor(
         )
 
     try:
+        staged_version = resolved_model.with_name("staged-version.json")
+        ranking_method = "mf"
+        if staged_version.exists():
+            manifest = json.loads(staged_version.read_text(encoding="utf-8"))
+            ranking_method = manifest.get("ranking_method", "mf")
         return ModelPredictor(
+            ranking_method=ranking_method,
             model_path=resolved_model,
             catalog_path=resolved_catalog,
             regularization=regularization,

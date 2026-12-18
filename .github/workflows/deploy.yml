@@ -11,6 +11,13 @@ on:
         description: Check VM listeners and firewall for ports 80 and 443
         type: boolean
         default: false
+      ranking_method:
+        description: Evaluated ranking method for an explicit model
+        type: choice
+        options:
+          - mf
+          - popularity
+        default: mf
       model_key:
         description: "B2 object key for model bundle (e.g. models/movielens-v1/movielens-v1.joblib)"
         required: false
@@ -143,9 +150,28 @@ jobs:
       group: oracle-vm-deploy
       queue: max
     steps:
+      - uses: actions/checkout@v4
+      - name: Read current serving selection before refreshing code or metadata
+        if: inputs.model_key == ''
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+        run: |
+          SSH_KEY_FILE=$(mktemp)
+          trap 'rm -f "$SSH_KEY_FILE"' EXIT
+          printf '%s\n' "$VM_SSH_KEY" > "$SSH_KEY_FILE"
+          chmod 600 "$SSH_KEY_FILE"
+          ssh -i "$SSH_KEY_FILE" -o StrictHostKeyChecking=accept-new "$VM_USER@$VM_HOST" \
+            'set -eu; cd ~/team-A1-recsys || cd team-A1-recsys; if [ -f artifacts/staged-version.json ]; then cat artifacts/staged-version.json; else echo "{}"; fi' \
+            > "$RUNNER_TEMP/active-staged-version.json"
+
       - name: Resolve staging configuration
         id: config
         env:
+          INPUT_RANKING_METHOD: ${{ inputs.ranking_method }}
+          INPUT_MODEL_SHA256: ${{ inputs.model_sha256 }}
+          INPUT_CATALOG_SHA256: ${{ inputs.catalog_sha256 }}
           INPUT_MODEL_KEY: ${{ inputs.model_key }}
           INPUT_CATALOG_KEY: ${{ inputs.catalog_key }}
           INPUT_EXPECTED_VERSION: ${{ inputs.expected_version }}
@@ -154,25 +180,7 @@ jobs:
           VAR_CATALOG_KEY: ${{ vars.SERVING_CATALOG_KEY }}
           VAR_EXPECTED_VERSION: ${{ vars.SERVING_MODEL_VERSION }}
           VAR_MLFLOW_RUN_ID: ${{ vars.SERVING_MLFLOW_RUN_ID }}
-        run: |
-          MODEL_KEY="${INPUT_MODEL_KEY:-$VAR_MODEL_KEY}"
-          CATALOG_KEY="${INPUT_CATALOG_KEY:-${VAR_CATALOG_KEY:-processed/movielens-1m/v1/movies.csv}}"
-          EXPECTED_VERSION="${INPUT_EXPECTED_VERSION:-$VAR_EXPECTED_VERSION}"
-          MLFLOW_RUN_ID="${INPUT_MLFLOW_RUN_ID:-$VAR_MLFLOW_RUN_ID}"
-
-          if [ -n "$MODEL_KEY" ]; then
-            echo "should_stage=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "should_stage=false" >> "$GITHUB_OUTPUT"
-          fi
-          echo "model_key=$MODEL_KEY" >> "$GITHUB_OUTPUT"
-          echo "catalog_key=$CATALOG_KEY" >> "$GITHUB_OUTPUT"
-          echo "expected_version=$EXPECTED_VERSION" >> "$GITHUB_OUTPUT"
-          echo "mlflow_run_id=$MLFLOW_RUN_ID" >> "$GITHUB_OUTPUT"
-
-      - name: Checkout repository for artifact validation
-        if: steps.config.outputs.should_stage == 'true'
-        uses: actions/checkout@v4
+        run: python3 -m src.serving.deploy_config
 
       - name: Set up Python for artifact validation
         if: steps.config.outputs.should_stage == 'true'
@@ -207,8 +215,9 @@ jobs:
           WATCH_PROVIDERS_KEY: ${{ inputs.watch_providers_key || vars.SERVING_WATCH_PROVIDERS_KEY }}
           EXPECTED_VERSION: ${{ steps.config.outputs.expected_version }}
           MLFLOW_RUN_ID: ${{ steps.config.outputs.mlflow_run_id }}
-          MODEL_SHA256: ${{ inputs.model_sha256 }}
-          CATALOG_SHA256: ${{ inputs.catalog_sha256 }}
+          MODEL_SHA256: ${{ steps.config.outputs.model_sha256 }}
+          RANKING_METHOD: ${{ steps.config.outputs.ranking_method }}
+          CATALOG_SHA256: ${{ steps.config.outputs.catalog_sha256 }}
         run: |
           if [ -z "$AWS_ACCESS_KEY_ID" ] || [ -z "$AWS_SECRET_ACCESS_KEY" ] || [ -z "$B2_BUCKET" ] || [ -z "$B2_ENDPOINT" ]; then
             echo "Missing required B2 secrets/variables for artifact staging."
@@ -248,6 +257,7 @@ jobs:
             --catalog-key "$CATALOG_KEY" \
             --expected-version "$EXPECTED_VERSION" \
             --mlflow-run-id "$MLFLOW_RUN_ID" \
+            --ranking-method "$RANKING_METHOD" \
             --git-sha "$GITHUB_SHA" \
             --expected-model-sha256 "$MODEL_SHA256" \
             --expected-catalog-sha256 "$CATALOG_SHA256" \
@@ -290,9 +300,10 @@ jobs:
           DEPLOY_SHA: ${{ github.sha }}
           MLFLOW_AUTH_PASSWORD_HASH: ${{ secrets.MLFLOW_AUTH_PASSWORD_HASH }}
           SHOULD_STAGE: ${{ steps.config.outputs.should_stage }}
+          RANKING_METHOD: ${{ steps.config.outputs.ranking_method }}
           EXPECTED_VERSION: ${{ steps.config.outputs.expected_version }}
         with:
-          envs: DEPLOY_SHA,MLFLOW_AUTH_PASSWORD_HASH,SHOULD_STAGE,EXPECTED_VERSION
+          envs: DEPLOY_SHA,MLFLOW_AUTH_PASSWORD_HASH,SHOULD_STAGE,EXPECTED_VERSION,RANKING_METHOD
           host: ${{ secrets.VM_HOST }}
           username: ${{ secrets.VM_USER }}
           key: ${{ secrets.VM_SSH_KEY }}
@@ -372,24 +383,33 @@ jobs:
             import os
             import urllib.request
 
+            from src.serving.deploy_config import verify_champion_ranking
+
+            with open("artifacts/staged-version.json", encoding="utf-8") as staged:
+                manifest = json.load(staged)
             with open("/tmp/backend_health.json", encoding="utf-8") as response:
                 health = json.load(response)
             assert health.get("artifact_loaded") is True, f"artifact not loaded: {health}"
             assert health.get("catalog_loaded") is True, f"catalog not loaded: {health}"
             assert health.get("using_fallback") is False, f"unexpected fallback: {health}"
+            assert health.get("ranking_method") == os.environ["RANKING_METHOD"], health
             expected = os.getenv("EXPECTED_VERSION", "").strip()
             if expected:
                 assert health.get("model_version") == expected, f"version mismatch: {health}"
             print("Verified deployed model:", health["model_version"])
-            if expected:
+            champion = manifest["model_key"].startswith("models/champions/")
+            if expected or champion:
                 with urllib.request.urlopen("http://localhost:8000/recommend/1?top_k=3", timeout=15) as response:
                     result = json.load(response)
                 assert result["user_id"] == 1, result
-                assert result["model_version"] == expected, result
+                assert result["model_version"] == manifest["model_version"], result
                 assert result["using_fallback"] is False, result
                 assert result["recommendations"], result
                 assert all(math.isfinite(float(rec["score"])) for rec in result["recommendations"]), result
-                print("Verified recommendations for user 1")
+                if champion:
+                    verify_champion_ranking(manifest, result)
+                else:
+                    print("Verified recommendations for user 1")
             PY
             fi
 

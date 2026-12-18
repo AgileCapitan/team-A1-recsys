@@ -164,7 +164,7 @@ def test_upload_command_dispatches_the_verified_keys_only_when_requested(monkeyp
     monkeypatch.setattr(stage_artifacts.subprocess, "run", run)
     args = ["upload", "--model", "model.joblib", "--model-key", "models/v2/requested.joblib"]
     if deploy:
-        args += ["--deploy", "--mlflow-run-id", "training-run"]
+        args += ["--deploy", "--mlflow-run-id", "training-run", "--ranking-method", "popularity"]
 
     stage_artifacts.main(args)
 
@@ -187,6 +187,7 @@ def test_upload_command_dispatches_the_verified_keys_only_when_requested(monkeyp
             "catalog_key": "models/v2/verified.csv",
             "expected_version": "movielens-v2",
             "mlflow_run_id": "training-run",
+            "ranking_method": "popularity",
         }
     else:
         run.assert_not_called()

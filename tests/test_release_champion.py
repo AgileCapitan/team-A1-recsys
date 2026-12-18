@@ -82,6 +82,7 @@ def champion(tmp_path, s3, monkeypatch):
     decision = {
         "schema_version": 1,
         "decision": "promoted",
+        "ranking_method": "popularity",
         "registered_model": name,
         "registry_version": "8",
         "source_run_id": run_id,
@@ -103,7 +104,10 @@ def champion(tmp_path, s3, monkeypatch):
         status="READY",
         source=f"runs:/{run_id}/{model_artifact}",
         run_id=run_id,
-        tags=[ModelVersionTag(release.EVALUATION_TAG, evaluation_id)],
+        tags=[
+            ModelVersionTag(release.EVALUATION_TAG, evaluation_id),
+            ModelVersionTag("release.ranking_method", "popularity"),
+        ],
     )
     tracking = Mock(spec_set=MlflowClient)
     tracking.get_model_version_by_alias.return_value = version
@@ -154,6 +158,7 @@ def test_releases_exact_bundle_and_catalog_then_skips_unchanged(champion):
     assert result["deployment_run"]["id"] == 123
     summary, run_id = c.dispatch.call_args.args
     assert run_id == c.run_id
+    assert result["ranking_method"] == summary["ranking_method"] == "popularity"
     assert summary["model"]["key"] == result["model_key"]
     assert summary["catalog"]["key"] == c.catalog_key
     assert summary["model"]["sha256"] == c.decision["model_sha256"]
@@ -183,6 +188,8 @@ def test_retaining_champion_skips_all_publication(champion):
         "unfinished_evaluation",
         "unfinished_source",
         "missing_metric",
+        "wrong_method",
+        "missing_method",
         "wrong_run",
         "wrong_version",
         "wrong_source",
@@ -205,6 +212,10 @@ def test_invalid_provenance_never_publishes_or_dispatches(champion, invalid):
         c.evaluation.info.status = "RUNNING"
     elif invalid == "unfinished_source":
         c.source.info.status = "RUNNING"
+    elif invalid == "wrong_method":
+        c.decision["ranking_method"] = "mf"
+    elif invalid == "missing_method":
+        del c.decision["ranking_method"]
     elif invalid == "missing_metric":
         c.evaluation.data.metrics.clear()
     elif invalid == "wrong_run":
@@ -338,6 +349,7 @@ def test_real_local_mlflow_registry_and_artifact_contract(champion, tmp_path):
     client.set_model_version_tag(
         c.name, version.version, release.EVALUATION_TAG, evaluation.info.run_id
     )
+    client.set_model_version_tag(c.name, version.version, "release.ranking_method", "popularity")
     client.set_registered_model_alias(c.name, "champion", version.version)
     work = tmp_path / "release-work"
     work.mkdir()
@@ -357,8 +369,12 @@ def test_fixture_bundle_serves_known_user_with_expected_version(champion):
     from src.serving.predictor import ModelPredictor
 
     c = champion
-    c.invoke()
-    predictor = ModelPredictor(c.model_path, c.tmp_path / "movies.csv")
+    from src.serving.deploy_config import verify_champion_ranking
+
+    manifest = c.invoke()
+    predictor = ModelPredictor(
+        c.model_path, c.tmp_path / "movies.csv", ranking_method=manifest["ranking_method"]
+    )
     app.dependency_overrides[get_predictor] = lambda: predictor
     try:
         with TestClient(app) as client:
@@ -372,7 +388,12 @@ def test_fixture_bundle_serves_known_user_with_expected_version(champion):
             assert result["user_id"] == 1
             assert result["model_version"] == "movielens-v1"
             assert result["using_fallback"] is False
-            assert result["recommendations"]
+            assert len(manifest["expected_user_1_top3_ids"]) >= 2
+            verify_champion_ranking(manifest, result)
+            with pytest.raises(ValueError, match="order mismatch"):
+                verify_champion_ranking(
+                    manifest, {**result, "recommendations": result["recommendations"][::-1]}
+                )
             assert {r["movie_id"] for r in result["recommendations"]}.isdisjoint({10, 20})
     finally:
         app.dependency_overrides.pop(get_predictor, None)
