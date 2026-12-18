@@ -125,3 +125,170 @@ def test_main_page_style_hides_empty_sidebar_and_removes_teal_metric_clash():
     assert "#55394b" not in app_main.PAGE_STYLE
     assert "border-left: 3px solid #e8ad60" in app_main.PAGE_STYLE
     assert '[data-testid="stSidebar"]' in app_main.PAGE_STYLE
+    assert ".taste-grid" in app_main.PAGE_STYLE
+
+
+def test_build_taste_profile_stats_computes_distribution_genres_directors_and_cast():
+    ratings = {
+        1: {"title": "Blade Runner 2049 (2017)", "rating": 5},
+        2: {"title": "Arrival (2016)", "rating": 4},
+        3: {"title": "Interstellar (2014)", "rating": 5},
+        4: {"title": "Obscure Western (1975)", "rating": 5},
+        5: {"title": "Average Comedy (2005)", "rating": 2},
+    }
+    metadata_by_id = {
+        1: {
+            "genres": ["Sci-Fi", "Thriller"],
+            "directors": ["Denis Villeneuve"],
+            "cast": ["Ryan Gosling", "Ana de Armas"],
+        },
+        2: {
+            "genres": ["Sci-Fi", "Drama"],
+            "directors": ["Denis Villeneuve"],
+            "cast": ["Amy Adams", "Jeremy Renner"],
+        },
+        3: {
+            "genres": ["Sci-Fi", "Adventure"],
+            "directors": ["Christopher Nolan"],
+            "cast": ["Matthew McConaughey", "Anne Hathaway"],
+        },
+        4: {
+            "genres": ["Western"],
+            "directors": ["Solo Director"],
+            "cast": ["Solo Star"],
+        },
+        5: {
+            "genres": ["Comedy"],
+            "directors": ["Comedy Director"],
+            "cast": ["Ryan Gosling"],
+        },
+    }
+
+    stats = app_main.build_taste_profile_stats(ratings, metadata_by_id)
+    assert stats["distribution"] == {1: 0, 2: 1, 3: 0, 4: 1, 5: 3}
+    # Multi-film genre Sci-Fi (3 films, 4.67 avg) ranks ahead of single-film 5.0 Western.
+    assert stats["top_genres"][0] == {"name": "Sci-Fi", "avg_rating": 4.67, "count": 3}
+    # Multi-film director Denis Villeneuve (2 films, 4.5 avg) ranks ahead of single-film 5.0 directors.
+    assert stats["top_directors"][0] == {"name": "Denis Villeneuve", "avg_rating": 4.5, "count": 2}
+    # Recurring actor Ryan Gosling (2 films, 3.5 avg) ranks ahead of single-film actors.
+    assert stats["top_cast"][0] == {"name": "Ryan Gosling", "avg_rating": 3.5, "count": 2}
+
+
+def test_dashboard_omits_recommendation_count_slider_and_taste_profile(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    subheaders: list[str] = []
+    slider_mock = Mock(side_effect=AssertionError("slider should not be called"))
+
+    monkeypatch.setattr(app_main.st, "slider", slider_mock)
+    monkeypatch.setattr(app_main.st, "subheader", subheaders.append)
+    monkeypatch.setattr(
+        app_main,
+        "load_recommendation_grid",
+        lambda: lambda *, key, data, on_rating_change, on_watchlist_change: SimpleNamespace(),
+    )
+    monkeypatch.setattr(app_main, "render_community_shelf", lambda client, ratings: None)
+    monkeypatch.setattr(app_main, "alternate_poster", lambda movie: None)
+
+    client = Mock(base_url="http://backend", token="tok")
+    client.get_providers.return_value = {"providers": ["Netflix"]}
+    client.recommend_for_me.return_value = {
+        "model_version": "v1",
+        "recommendations": [
+            {
+                "movie_id": 30,
+                "title": "Recommended Pick (2001)",
+                "score": 4.4,
+                "genres": ["Action"],
+                "release_year": 2001,
+            }
+        ],
+    }
+    ratings = {
+        1: {"title": "One (1995)", "rating": 5},
+        2: {"title": "Two (1996)", "rating": 4},
+        3: {"title": "Three (1997)", "rating": 4},
+    }
+
+    app_main.render_dashboard(client, ["Action"], ratings)
+
+    slider_mock.assert_not_called()
+    assert (
+        client.recommend_for_me.call_args.kwargs["top_k"] == app_main.DEFAULT_RECOMMENDATION_LIMIT
+    )
+    assert "Your taste profile" not in subheaders
+
+
+def _run_my_ratings_with_profile() -> None:
+    import streamlit as st
+
+    from app.main import render_my_ratings
+    from app.onboarding_auth import GENRES_KEY, RATINGS_KEY, get_api_client
+
+    render_my_ratings(
+        st.session_state.get(GENRES_KEY, []),
+        st.session_state.get(RATINGS_KEY, {}),
+        client=get_api_client(),
+    )
+
+
+def test_my_ratings_renders_taste_profile_section(tmp_path, monkeypatch):
+    store = UserStore(tmp_path / "taste_profile.sqlite3")
+    app.dependency_overrides[get_user_store] = lambda: store
+    app_main.community_metadata.clear()
+    try:
+        token, profile = store.register_user("profileuser", "profile-secret-password")
+        store.save_rating(profile["id"], 10, 5, "Toy Action (1995)")
+        store.save_rating(profile["id"], 20, 4, "Space Drama (2016)")
+        adapter = _FastAPISessionAdapter(TestClient(app))
+        monkeypatch.setattr(
+            onboarding_auth,
+            "get_api_client",
+            lambda *, base_url=None, token=None: RecommenderAPIClient(
+                "http://backend:8000",
+                session=adapter,
+                token=token
+                if token is not None
+                else onboarding_auth.st.session_state.get(onboarding_auth.AUTH_TOKEN_KEY),
+            ),
+        )
+        monkeypatch.setattr(
+            RecommenderAPIClient,
+            "get_catalog_movies",
+            lambda self, movie_ids, region=None: {
+                "movies": [
+                    {
+                        "movie_id": 10,
+                        "title": "Toy Action (1995)",
+                        "genres": ["Sci-Fi", "Action"],
+                        "directors": ["Denis Villeneuve"],
+                        "cast": ["Ryan Gosling"],
+                    },
+                    {
+                        "movie_id": 20,
+                        "title": "Space Drama (2016)",
+                        "genres": ["Sci-Fi", "Drama"],
+                        "directors": ["Denis Villeneuve"],
+                        "cast": ["Amy Adams"],
+                    },
+                ]
+            },
+        )
+
+        at = AppTest.from_function(_run_my_ratings_with_profile)
+        at.session_state[onboarding_auth.AUTH_KEY] = "profileuser"
+        at.session_state[onboarding_auth.AUTH_TOKEN_KEY] = token
+        at.session_state[onboarding_auth.GENRES_KEY] = ["Sci-Fi"]
+        at.session_state[onboarding_auth.RATINGS_KEY] = {
+            10: {"title": "Toy Action (1995)", "rating": 5},
+            20: {"title": "Space Drama (2016)", "rating": 4},
+        }
+        at.run()
+
+        assert not at.exception
+        assert any("Your taste profile" in sh.value for sh in at.subheader)
+        assert any("Your rated films" in sh.value for sh in at.subheader)
+    finally:
+        app_main.community_metadata.clear()
+        app.dependency_overrides.clear()

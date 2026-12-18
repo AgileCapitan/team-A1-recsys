@@ -58,6 +58,7 @@ except ModuleNotFoundError:  # When launched directly from app/
 BACKEND_URL = os.getenv("API_URL", "http://localhost:8000")
 MIN_RATINGS = 3
 RATINGS_PER_BATCH = 10
+DEFAULT_RECOMMENDATION_LIMIT = 20
 SUPPORTED_REGIONS = ("DE", "AT", "CH", "US", "GB", "FR", "ES")
 DEFAULT_REGION = "DE"
 
@@ -425,6 +426,181 @@ button[kind="secondary"]:hover {
     overflow: hidden;
 }
 
+/* Taste Profile Bento (My Ratings) */
+.taste-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+    margin: 1rem 0 1.5rem;
+}
+.taste-card {
+    background: #181a21;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 0.95rem;
+    padding: 1.15rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+}
+.taste-card-eyebrow {
+    color: #e8ad60;
+    font-size: 0.7rem;
+    font-weight: 750;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    margin: 0;
+}
+.taste-card-sub {
+    color: #9e9990;
+    font-size: 0.78rem;
+    margin: -0.45rem 0 0;
+}
+.hist-bars {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 0.55rem;
+    align-items: end;
+    height: 190px;
+    padding-top: 0.75rem;
+    margin: auto 0;
+}
+.hist-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+    height: 100%;
+    justify-content: flex-end;
+}
+.hist-count {
+    font-size: 0.75rem;
+    color: #c8c1b6;
+    font-variant-numeric: tabular-nums;
+}
+.hist-track {
+    width: 100%;
+    height: 132px;
+    display: flex;
+    align-items: flex-end;
+    background: rgba(255, 255, 255, 0.04);
+    border-radius: 0.45rem;
+    overflow: hidden;
+    padding: 3px;
+}
+.hist-fill {
+    width: 100%;
+    border-radius: 0.35rem;
+    background: linear-gradient(180deg, #f1c078 0%, #c88937 100%);
+    min-height: 4px;
+}
+.hist-fill.is-empty {
+    background: rgba(255, 255, 255, 0.07);
+    min-height: 3px;
+}
+.hist-label {
+    font-size: 0.75rem;
+    color: #e8ad60;
+    font-weight: 650;
+}
+.affinity-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+.affinity-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.28rem;
+}
+.affinity-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+    font-size: 0.84rem;
+}
+.affinity-name {
+    color: #fbf6ed;
+    font-weight: 600;
+}
+.affinity-stat {
+    color: #c8c1b6;
+    font-size: 0.76rem;
+    font-variant-numeric: tabular-nums;
+}
+.affinity-stat strong {
+    color: #e8ad60;
+}
+.affinity-track {
+    width: 100%;
+    height: 7px;
+    background: rgba(255, 255, 255, 0.07);
+    border-radius: 999px;
+    overflow: hidden;
+}
+.affinity-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #c88937, #f1c078);
+}
+.credit-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+.credit-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+    font-size: 0.83rem;
+    padding: 0.35rem 0.55rem;
+    border-radius: 0.5rem;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+}
+.credit-name {
+    color: #fbf6ed;
+    font-weight: 550;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.credit-stat {
+    color: #c8c1b6;
+    font-size: 0.74rem;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.credit-stat strong {
+    color: #e8ad60;
+}
+.cast-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+.cast-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.24rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    color: #e4ddd2;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.cast-pill strong {
+    color: #e8ad60;
+}
+.taste-empty {
+    color: #9e9990;
+    font-size: 0.82rem;
+    line-height: 1.45;
+    margin: 0;
+}
+
 /* Shared Footer */
 .st-key-editorial_footer {
     margin-top: 2.5rem;
@@ -434,6 +610,9 @@ button[kind="secondary"]:hover {
 
 @media(min-width: 641px) {
     [class*="st-key-diary_entry_"] [data-testid="stCaptionContainer"] { min-height: 3.3em; }
+}
+@media(max-width: 960px) {
+    .taste-grid { grid-template-columns: 1fr; }
 }
 @media(max-width: 768px) {
     .block-container { padding-top: 3.6rem; }
@@ -1356,7 +1535,7 @@ def render_dashboard(
     )
 
     with st.container(border=True, key="editorial_filter_bar"):
-        region_col, services_col, count_col = st.columns([1, 2.7, 1.3], vertical_alignment="bottom")
+        region_col, services_col = st.columns([1, 3.5], vertical_alignment="bottom")
         selected_region = region_col.selectbox(
             "Region",
             options=list(SUPPORTED_REGIONS),
@@ -1372,8 +1551,8 @@ def render_dashboard(
                 help="Filter recommendations to movies currently streamable on your subscriptions.",
             )
         )
-        with count_col:
-            limit = st.slider("Number of recommendations", 1, 20, 20, key=LIMIT_KEY)
+
+    limit = DEFAULT_RECOMMENDATION_LIMIT
 
     if selected_region != saved_region or selected_providers != saved_providers:
         if client.token:
@@ -1420,7 +1599,6 @@ def render_dashboard(
         for rank, movie in enumerate(movies, start=1):
             render_movie_card(rank, movie, client, genres, ratings)
         render_community_shelf(client, ratings)
-        render_metrics(genres, ratings)
         return
 
     watchlist = st.session_state.get(WATCHLIST_KEY, {})
@@ -1462,8 +1640,6 @@ def render_dashboard(
         f"Scores estimate your rating out of 5 · Model {response.get('model_version', 'unknown')}"
     )
     render_community_shelf(client, ratings)
-    st.subheader("Your taste profile")
-    render_metrics(genres, ratings)
 
     if _handle_grid_watchlist_event(
         getattr(result, "watchlist", None),
@@ -1600,6 +1776,208 @@ def render_watchlist(
                         st.rerun()
 
 
+def build_taste_profile_stats(
+    ratings: dict[int, dict[str, Any]],
+    metadata_by_id: dict[int, dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute rating distribution, top genres, favorite directors, and recurring cast."""
+    distribution = {star: 0 for star in range(1, 6)}
+    genre_totals: dict[str, list[float]] = {}
+    director_totals: dict[str, list[float]] = {}
+    cast_totals: dict[str, list[float]] = {}
+
+    for movie_id, entry in ratings.items():
+        score = int(entry["rating"])
+        if 1 <= score <= 5:
+            distribution[score] += 1
+
+        meta = metadata_by_id.get(int(movie_id)) or {}
+        for genre in meta.get("genres") or []:
+            name = str(genre).strip()
+            if name:
+                bucket = genre_totals.setdefault(name, [0.0, 0.0])
+                bucket[0] += score
+                bucket[1] += 1
+
+        for director in (meta.get("directors") or [])[:3]:
+            name = str(director).strip()
+            if name:
+                bucket = director_totals.setdefault(name, [0.0, 0.0])
+                bucket[0] += score
+                bucket[1] += 1
+
+        for actor in (meta.get("cast") or [])[:5]:
+            name = str(actor).strip()
+            if name:
+                bucket = cast_totals.setdefault(name, [0.0, 0.0])
+                bucket[0] += score
+                bucket[1] += 1
+
+    def _rank_bucket(totals: dict[str, list[float]], limit: int) -> list[dict[str, Any]]:
+        rows = [
+            {
+                "name": name,
+                "avg_rating": round(total_score / count, 2),
+                "count": int(count),
+            }
+            for name, (total_score, count) in totals.items()
+            if count > 0
+        ]
+        rows.sort(
+            key=lambda item: (
+                0 if item["count"] >= 2 else 1,
+                -item["avg_rating"],
+                -item["count"],
+                item["name"].casefold(),
+            )
+        )
+        return rows[:limit]
+
+    return {
+        "distribution": distribution,
+        "top_genres": _rank_bucket(genre_totals, limit=5),
+        "top_directors": _rank_bucket(director_totals, limit=4),
+        "top_cast": _rank_bucket(cast_totals, limit=6),
+    }
+
+
+def _load_rated_movie_metadata(
+    client: RecommenderAPIClient | None,
+    movie_ids: tuple[int, ...],
+) -> dict[int, dict[str, Any]]:
+    if client is None or not movie_ids:
+        return {}
+    try:
+        if isinstance(client, RecommenderAPIClient):
+            return community_metadata(client.base_url, movie_ids, DEFAULT_REGION, client)
+        raw = client.get_catalog_movies(list(movie_ids), region=DEFAULT_REGION)
+        if isinstance(raw, dict) and isinstance(raw.get("movies"), list):
+            return {
+                int(item["movie_id"]): item
+                for item in raw["movies"]
+                if isinstance(item, dict) and "movie_id" in item
+            }
+    except APIError:
+        return {}
+    return {}
+
+
+def render_taste_profile(
+    genres: list[str],
+    ratings: dict[int, dict[str, Any]],
+    *,
+    client: RecommenderAPIClient | None = None,
+) -> None:
+    """Render the Editorial Cinema Taste Profile bento inside My Ratings."""
+    if not ratings:
+        return
+
+    movie_ids = tuple(sorted(int(mid) for mid in ratings))
+    metadata_by_id = _load_rated_movie_metadata(client, movie_ids)
+    stats = build_taste_profile_stats(ratings, metadata_by_id)
+
+    dist = stats["distribution"]
+    max_count = max(dist.values()) if dist else 0
+    hist_cols: list[str] = []
+    for star in range(1, 6):
+        count = dist[star]
+        pct = round((count / max_count) * 100) if max_count > 0 else 0
+        fill_cls = "hist-fill" if count > 0 else "hist-fill is-empty"
+        height_style = f"height:{max(pct, 8)}%" if count > 0 else "height:4%"
+        hist_cols.append(
+            f'<div class="hist-col">'
+            f'<span class="hist-count">{count}</span>'
+            f'<div class="hist-track"><div class="{fill_cls}" style="{height_style}"></div></div>'
+            f'<span class="hist-label">{star}★</span>'
+            f"</div>"
+        )
+
+    top_genres = stats["top_genres"]
+    if top_genres:
+        genre_rows = []
+        for item in top_genres:
+            width_pct = min(100, max(10, round((item["avg_rating"] / 5.0) * 100)))
+            film_word = "film" if item["count"] == 1 else "films"
+            genre_rows.append(
+                f'<div class="affinity-row">'
+                f'<div class="affinity-head">'
+                f'<span class="affinity-name">{escape(item["name"])}</span>'
+                f'<span class="affinity-stat"><strong>{item["avg_rating"]:.1f}★</strong> · '
+                f"{item['count']} {film_word}</span>"
+                f"</div>"
+                f'<div class="affinity-track">'
+                f'<div class="affinity-fill" style="width:{width_pct}%"></div>'
+                f"</div>"
+                f"</div>"
+            )
+        genres_body = f'<div class="affinity-list">{"".join(genre_rows)}</div>'
+    elif genres:
+        pills = "".join(f'<span class="cast-pill">{escape(g)}</span>' for g in genres[:6])
+        genres_body = (
+            '<p class="taste-empty">Selected onboarding genres:</p>'
+            f'<div class="cast-pills">{pills}</div>'
+        )
+    else:
+        genres_body = '<p class="taste-empty">Rate more movies to see your top-rated genres.</p>'
+
+    top_directors = stats["top_directors"]
+    top_cast = stats["top_cast"]
+    if top_directors:
+        director_rows = []
+        for item in top_directors:
+            film_word = "film" if item["count"] == 1 else "films"
+            director_rows.append(
+                f'<div class="credit-item">'
+                f'<span class="credit-name">{escape(item["name"])}</span>'
+                f'<span class="credit-stat"><strong>{item["avg_rating"]:.1f}★</strong> · '
+                f"{item['count']} {film_word}</span>"
+                f"</div>"
+            )
+        directors_html = f'<div class="credit-list">{"".join(director_rows)}</div>'
+    else:
+        directors_html = (
+            '<p class="taste-empty">Director insights appear once rated films have metadata.</p>'
+        )
+
+    if top_cast:
+        cast_html = (
+            '<p class="taste-card-eyebrow" style="margin-top:.3rem">Recurring Cast</p>'
+            '<div class="cast-pills">'
+            + "".join(
+                f'<span class="cast-pill">{escape(item["name"])} '
+                f"<strong>{item['avg_rating']:.1f}★</strong></span>"
+                for item in top_cast
+            )
+            + "</div>"
+        )
+    else:
+        cast_html = ""
+
+    st.subheader("Your taste profile")
+    st.html(
+        f"""
+        <section class="taste-grid" aria-label="Your taste profile">
+          <div class="taste-card">
+            <p class="taste-card-eyebrow">Rating Distribution</p>
+            <p class="taste-card-sub">How your {len(ratings)} saved ratings spread from 1★ to 5★</p>
+            <div class="hist-bars">{"".join(hist_cols)}</div>
+          </div>
+          <div class="taste-card">
+            <p class="taste-card-eyebrow">Top Genres</p>
+            <p class="taste-card-sub">Ranked by your actual ratings &amp; consistency</p>
+            {genres_body}
+          </div>
+          <div class="taste-card">
+            <p class="taste-card-eyebrow">Favorite Directors</p>
+            <p class="taste-card-sub">Filmmakers &amp; cast you rate highest</p>
+            {directors_html}
+            {cast_html}
+          </div>
+        </section>
+        """
+    )
+
+
 def render_my_ratings(
     genres: list[str],
     ratings: dict[int, dict[str, Any]],
@@ -1608,7 +1986,8 @@ def render_my_ratings(
 ) -> None:
     st.html(
         '<header class="taste-header"><h1>My Ratings</h1>'
-        "<p>Your film diary. Revisit a score or compare it with the original prediction.</p></header>"
+        "<p>Your taste profile and film diary. Revisit a score or compare it with the original "
+        "prediction.</p></header>"
     )
 
     if not ratings:
@@ -1621,6 +2000,9 @@ def render_my_ratings(
     total.metric("Films rated", len(scores))
     average.metric("Average rating", f"{sum(scores) / len(scores):.1f} / 5")
     highest.metric("Highest rating", f"{max(scores)} / 5")
+
+    render_taste_profile(genres, ratings, client=client)
+    st.subheader("Your rated films")
 
     updated: dict[int, dict[str, Any]] = {}
     ordered = sorted(ratings.items(), key=lambda item: item[1]["title"].casefold())
