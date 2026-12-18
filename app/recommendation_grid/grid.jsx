@@ -17,7 +17,77 @@ function StarIcon({ filled }) {
   );
 }
 
-export function StarRating({ movieId, title, userRating, canRate, onRate }) {
+function BookmarkIcon({ filled }) {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+      <path
+        d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"
+        fill={filled ? "currentColor" : "none"}
+        stroke="currentColor"
+        strokeWidth="2"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function providerClass(name) {
+  const lower = String(name || "").toLowerCase();
+  if (lower.includes("netflix")) return "provider-pill provider-netflix";
+  if (lower.includes("prime") || lower.includes("amazon")) return "provider-pill provider-prime";
+  if (lower.includes("disney")) return "provider-pill provider-disney";
+  if (lower.includes("apple")) return "provider-pill provider-apple";
+  if (lower.includes("mubi")) return "provider-pill provider-mubi";
+  return "provider-pill provider-default";
+}
+
+function extractStreaming(movie) {
+  const wp = movie.watch_providers && typeof movie.watch_providers === "object" ? movie.watch_providers : null;
+  const streamProviders = [];
+  const seenStream = new Set();
+  for (const name of [...(wp?.flatrate || []), ...(wp?.free || [])]) {
+    const cleaned = String(name || "").trim();
+    if (cleaned && !seenStream.has(cleaned.toLowerCase())) {
+      seenStream.add(cleaned.toLowerCase());
+      streamProviders.push(cleaned);
+    }
+  }
+  const rentBuyProviders = [];
+  const seenRentBuy = new Set(seenStream);
+  for (const name of [...(wp?.rent || []), ...(wp?.buy || [])]) {
+    const cleaned = String(name || "").trim();
+    if (cleaned && !seenRentBuy.has(cleaned.toLowerCase())) {
+      seenRentBuy.add(cleaned.toLowerCase());
+      rentBuyProviders.push(cleaned);
+    }
+  }
+  const watchLink =
+    typeof wp?.link === "string" && wp.link.startsWith("https://www.themoviedb.org/movie/")
+      ? wp.link
+      : null;
+  return { streamProviders, rentBuyProviders, watchLink };
+}
+
+function stripYearSuffix(title) {
+  return String(title || "").replace(/\s*\(\d{4}\)\s*$/, "");
+}
+
+function extractYear(movie) {
+  if (movie.release_year) return String(movie.release_year);
+  const match = String(movie.title || "").match(/\((\d{4})\)\s*$/);
+  return match ? match[1] : null;
+}
+
+export function StarRating({
+  movieId,
+  title,
+  userRating,
+  canRate,
+  onRate,
+  compact = false,
+  trailing = null,
+}) {
   const [hovered, setHovered] = useState(0);
   const [submitted, setSubmitted] = useState(null);
   const buttonRefs = useRef([]);
@@ -61,65 +131,76 @@ export function StarRating({ movieId, title, userRating, canRate, onRate }) {
     onRate({ movie_id: movieId, rating: value });
   }
 
+  const captionText = hovered
+    ? `${hovered} / 5`
+    : currentRating != null
+      ? `Your rating · ${currentRating} / 5`
+      : compact
+        ? ""
+        : "Rate now";
+
   return (
     <div className="card-rating">
-      <div
-        className={currentRating != null ? "star-rating is-rated" : "star-rating"}
-        role="radiogroup"
-        aria-label={
-          currentRating != null
-            ? `Your rating for ${title}: ${currentRating} out of 5 stars`
-            : `Rate ${title}`
-        }
-        onMouseLeave={() => setHovered(0)}
-      >
-        {STAR_VALUES.map((value, index) => {
-          const isActive = hovered > 0 && value <= hovered;
-          const isFilled = hovered === 0 && currentRating != null && value <= currentRating;
-          const className = isActive
-            ? "star-button is-active"
-            : isFilled
-              ? "star-button is-filled"
-              : "star-button";
-          return (
-            <button
-              key={value}
-              ref={(node) => {
-                buttonRefs.current[index] = node;
-              }}
-              type="button"
-              role="radio"
-              aria-checked={currentRating === value ? "true" : "false"}
-              aria-label={
-                currentRating != null
-                  ? `Change rating to ${value} out of 5 stars`
-                  : `Rate ${value} out of 5 stars`
-              }
-              title={`${value} / 5`}
-              className={className}
-              onMouseEnter={() => setHovered(value)}
-              onFocus={() => setHovered(value)}
-              onBlur={() => setHovered(0)}
-              onKeyDown={(event) => handleKeyDown(event, index)}
-              onClick={() => selectRating(value)}
-            >
-              <StarIcon filled={value <= activeRating} />
-            </button>
-          );
-        })}
+      <div className="card-rating-row">
+        <div
+          className={currentRating != null ? "star-rating is-rated" : "star-rating"}
+          role="radiogroup"
+          aria-label={
+            currentRating != null
+              ? `Your rating for ${title}: ${currentRating} out of 5 stars`
+              : `Rate ${title}`
+          }
+          onMouseLeave={() => setHovered(0)}
+        >
+          {STAR_VALUES.map((value, index) => {
+            const isActive = hovered > 0 && value <= hovered;
+            const isFilled = hovered === 0 && currentRating != null && value <= currentRating;
+            const className = isActive
+              ? "star-button is-active"
+              : isFilled
+                ? "star-button is-filled"
+                : "star-button";
+            return (
+              <button
+                key={value}
+                ref={(node) => {
+                  buttonRefs.current[index] = node;
+                }}
+                type="button"
+                role="radio"
+                aria-checked={currentRating === value ? "true" : "false"}
+                aria-label={
+                  currentRating != null
+                    ? `Change rating to ${value} out of 5 stars`
+                    : `Rate ${value} out of 5 stars`
+                }
+                title={`${value} / 5`}
+                className={className}
+                onMouseEnter={() => setHovered(value)}
+                onFocus={() => setHovered(value)}
+                onBlur={() => setHovered(0)}
+                onKeyDown={(event) => handleKeyDown(event, index)}
+                onClick={() => selectRating(value)}
+              >
+                <StarIcon filled={value <= activeRating} />
+              </button>
+            );
+          })}
+        </div>
+        {trailing}
       </div>
-      <span className="star-caption">
-        {hovered
-          ? `${hovered} / 5`
-          : currentRating != null
-            ? `Your rating · ${currentRating} / 5`
-            : "Rate this movie"}
-      </span>
+      {captionText && <span className="star-caption">{captionText}</span>}
     </div>
   );
 }
 
-export function WatchlistToggle({ movieId, title, inWatchlist, onToggleWatchlist }) {
+export function WatchlistToggle({
+  movieId,
+  title,
+  inWatchlist,
+  onToggleWatchlist,
+  compact = false,
+}) {
   const [optimistic, setOptimistic] = useState(null);
 
   useEffect(() => {
@@ -127,152 +208,427 @@ export function WatchlistToggle({ movieId, title, inWatchlist, onToggleWatchlist
   }, [movieId, inWatchlist]);
 
   const isSaved = optimistic ?? Boolean(inWatchlist);
+  const label = isSaved ? "✓ In Watchlist" : "+ Watchlist";
+  const classes = compact
+    ? isSaved
+      ? "watchlist-button watchlist-icon is-saved"
+      : "watchlist-button watchlist-icon"
+    : isSaved
+      ? "watchlist-button is-saved"
+      : "watchlist-button";
 
   return (
     <button
       type="button"
-      className={isSaved ? "watchlist-button is-saved" : "watchlist-button"}
+      className={classes}
       aria-pressed={isSaved ? "true" : "false"}
       aria-label={isSaved ? `Remove ${title} from watchlist` : `Add ${title} to watchlist`}
-      onClick={() => {
+      title={label}
+      onClick={(event) => {
+        event.stopPropagation();
         const action = isSaved ? "remove" : "add";
         setOptimistic(!isSaved);
         onToggleWatchlist({ movie_id: movieId, title, action });
       }}
     >
-      {isSaved ? "✓ In Watchlist" : "+ Watchlist"}
+      <BookmarkIcon filled={isSaved} />
+      {!compact && <span>{label}</span>}
     </button>
   );
 }
 
-export function MovieCard({ movie, onRate, onToggleWatchlist, featured = false }) {
+function MovieDetailModal({ movie, onClose, onRate, onToggleWatchlist }) {
   const [failedSources, setFailedSources] = useState([]);
-  const poster = [movie.poster, movie.alternate_poster].find(url => url && !failedSources.includes(url));
+
+  useEffect(() => {
+    setFailedSources([]);
+  }, [movie?.movie_id]);
+
+  useEffect(() => {
+    if (!movie) return undefined;
+    function onKeyDown(event) {
+      if (event.key === "Escape") {
+        onClose();
+      }
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [movie, onClose]);
+
+  if (!movie) return null;
+
+  const poster = [movie.poster, movie.alternate_poster].find(
+    (url) => url && !failedSources.includes(url),
+  );
+  const year = extractYear(movie);
+  const directors = (movie.directors || []).filter(Boolean).slice(0, 3);
+  const cast = (movie.cast || []).filter(Boolean).slice(0, 5);
+  const overview = typeof movie.overview === "string" ? movie.overview.trim() : "";
+  const { streamProviders, rentBuyProviders, watchLink } = extractStreaming(movie);
+  const scoreValue = movie.votes != null ? movie.average : movie.score;
+  const scoreLabel =
+    movie.votes != null
+      ? `★ ${scoreValue.toFixed(2)} / 5 Audience (${movie.votes.toLocaleString()} votes)`
+      : `★ ${scoreValue.toFixed(2)} / 5 Predicted`;
   const metaParts = [
+    year,
     ...(movie.genres || []),
     movie.runtime_minutes ? `${movie.runtime_minutes} min` : null,
     movie.is_new_release ? "New to catalog" : null,
   ].filter(Boolean);
-  const directors = (movie.directors || []).filter(Boolean).slice(0, 3);
-  const cast = (movie.cast || []).filter(Boolean).slice(0, 4);
-  const overview = typeof movie.overview === "string" ? movie.overview.trim() : "";
-  const wp = movie.watch_providers && typeof movie.watch_providers === "object" ? movie.watch_providers : null;
-  const streamProviders = [];
-  const seenStream = new Set();
-  for (const name of [...(wp?.flatrate || []), ...(wp?.free || [])]) {
-    const cleaned = String(name || "").trim();
-    if (cleaned && !seenStream.has(cleaned.toLowerCase())) {
-      seenStream.add(cleaned.toLowerCase());
-      streamProviders.push(cleaned);
-    }
-  }
-  const rentBuyProviders = [];
-  const seenRentBuy = new Set(seenStream);
-  for (const name of [...(wp?.rent || []), ...(wp?.buy || [])]) {
-    const cleaned = String(name || "").trim();
-    if (cleaned && !seenRentBuy.has(cleaned.toLowerCase())) {
-      seenRentBuy.add(cleaned.toLowerCase());
-      rentBuyProviders.push(cleaned);
-    }
-  }
-  const watchLink =
-    typeof wp?.link === "string" && wp.link.startsWith("https://www.themoviedb.org/movie/")
-      ? wp.link
-      : null;
 
   return (
-    <article className={featured ? "movie-card feature" : "movie-card"} style={{"--hue": (movie.movie_id * 47) % 360}}>
-      <div className="movie-art">
-        {poster
-          ? <img src={poster} alt="" loading={featured ? "eager" : "lazy"} onError={() => setFailedSources(previous => [...previous, poster])} />
-          : <div className="cover" aria-label="Illustrated title cover"><span>{movie.title.replace(/ \(\d{4}\)$/, "")}</span></div>}
-        <span className="movie-rank" aria-label={`Rank ${movie.rank}`}>{movie.rank}</span>
+    <div
+      className="modal-backdrop"
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Details for ${movie.title}`}
+      onClick={onClose}
+    >
+      <div
+        className="modal-card"
+        style={{ "--hue": (movie.movie_id * 47) % 360 }}
+        onClick={(event) => event.stopPropagation()}
+      >
+        <button
+          type="button"
+          className="modal-close"
+          aria-label="Close movie details"
+          onClick={onClose}
+        >
+          ✕
+        </button>
+        <div className="modal-body">
+          <div className="modal-poster">
+            {poster ? (
+              <img
+                src={poster}
+                alt=""
+                onError={() => setFailedSources((prev) => [...prev, poster])}
+              />
+            ) : (
+              <div className="cover">
+                <span>{stripYearSuffix(movie.title)}</span>
+              </div>
+            )}
+          </div>
+          <div className="modal-info">
+            <div className="eyebrow-row">
+              <span className="eyebrow">Rank #{movie.rank}</span>
+              <span className="score-chip">{scoreLabel}</span>
+            </div>
+            <h3>{stripYearSuffix(movie.title)}</h3>
+            {metaParts.length > 0 && <p className="hero-meta">{metaParts.join(" · ")}</p>}
+            {overview && <p className="modal-overview">{overview}</p>}
+
+            {(directors.length > 0 || cast.length > 0) && (
+              <div className="modal-section">
+                <div className="modal-section-title">Credits</div>
+                {directors.length > 0 && (
+                  <div>
+                    <strong>{directors.length === 1 ? "Director:" : "Directors:"}</strong>{" "}
+                    {directors.join(", ")}
+                  </div>
+                )}
+                {cast.length > 0 && (
+                  <div>
+                    <strong>Cast:</strong> {cast.join(", ")}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(streamProviders.length > 0 || rentBuyProviders.length > 0 || watchLink) && (
+              <div className="modal-section">
+                <div className="modal-section-title">Where to watch</div>
+                {streamProviders.length > 0 && (
+                  <div className="modal-pills">
+                    <strong>Stream:</strong>
+                    {streamProviders.slice(0, 6).map((name) => (
+                      <span key={name} className={providerClass(name)}>
+                        {name}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {rentBuyProviders.length > 0 && (
+                  <div className="modal-pills">
+                    <strong>Rent / Buy:</strong>
+                    {rentBuyProviders.slice(0, 5).map((name) => (
+                      <span key={name} className="pill-ghost">
+                        {name}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {watchLink && (
+                  <div className="modal-pills">
+                    <a
+                      href={watchLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="pill-ghost"
+                    >
+                      Watch options ↗
+                    </a>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {movie.votes == null && (
+              <div className="modal-section">
+                <div className="modal-section-title">Why this movie?</div>
+                {movie.matched_genres?.length > 0 && (
+                  <div>
+                    <strong>Matched genres:</strong> {movie.matched_genres.join(", ")}
+                  </div>
+                )}
+                {movie.scoring_explanation && <div>{movie.scoring_explanation}</div>}
+                {movie.training_rating_count != null && (
+                  <div>
+                    {movie.training_rating_count.toLocaleString()} ratings in training data.
+                  </div>
+                )}
+              </div>
+            )}
+
+            <div className="modal-actions">
+              {onToggleWatchlist &&
+                movie.can_watchlist !== false &&
+                typeof movie.in_watchlist === "boolean" && (
+                  <WatchlistToggle
+                    movieId={movie.movie_id}
+                    title={movie.title}
+                    inWatchlist={movie.in_watchlist}
+                    onToggleWatchlist={onToggleWatchlist}
+                  />
+                )}
+              <div className="hero-rate-pill">
+                <StarRating
+                  movieId={movie.movie_id}
+                  title={movie.title}
+                  userRating={movie.user_rating}
+                  canRate={movie.can_rate}
+                  onRate={onRate}
+                />
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
-      <div className="movie-details">
-        {featured && <p className="eyebrow">Featured recommendation</p>}
-        <h3>{movie.title}</h3>
-        {metaParts.length > 0 && <p className="movie-meta">{metaParts.join(" · ")}</p>}
-        {(directors.length > 0 || cast.length > 0) && (
-          <p className="movie-credits">
-            {directors.length > 0 && (
-              <>
-                <strong>{directors.length === 1 ? "Director:" : "Directors:"}</strong>{" "}
-                {directors.join(", ")}
-              </>
+    </div>
+  );
+}
+
+export function MovieCard({
+  movie,
+  onRate,
+  onToggleWatchlist,
+  onInspect,
+  featured = false,
+}) {
+  const [failedSources, setFailedSources] = useState([]);
+  const poster = [movie.poster, movie.alternate_poster].find(
+    (url) => url && !failedSources.includes(url),
+  );
+  const cleanTitle = stripYearSuffix(movie.title);
+  const year = extractYear(movie);
+  const directors = (movie.directors || []).filter(Boolean).slice(0, 2);
+  const overview = typeof movie.overview === "string" ? movie.overview.trim() : "";
+  const { streamProviders, rentBuyProviders, watchLink } = extractStreaming(movie);
+  const scoreValue = movie.votes != null ? movie.average : movie.score;
+  const canWatchlist =
+    Boolean(onToggleWatchlist) &&
+    movie.can_watchlist !== false &&
+    typeof movie.in_watchlist === "boolean";
+
+  if (featured) {
+    const heroMeta = [
+      year,
+      ...(movie.genres || []).slice(0, 3),
+      movie.runtime_minutes ? `${movie.runtime_minutes} min` : null,
+      directors.length > 0 ? `Dir. ${directors.join(", ")}` : null,
+    ].filter(Boolean);
+
+    return (
+      <article
+        className="movie-card feature"
+        style={{ "--hue": (movie.movie_id * 47) % 360 }}
+      >
+        <div className="movie-art">
+          <button
+            type="button"
+            className="movie-art-trigger"
+            aria-label={`Inspect details for ${movie.title}`}
+            onClick={() => onInspect?.(movie)}
+          >
+            {poster ? (
+              <img
+                src={poster}
+                alt=""
+                loading="eager"
+                onError={() => setFailedSources((previous) => [...previous, poster])}
+              />
+            ) : (
+              <div className="cover" aria-label="Illustrated title cover">
+                <span>{cleanTitle}</span>
+              </div>
             )}
-            {directors.length > 0 && cast.length > 0 && " · "}
-            {cast.length > 0 && (
-              <>
-                <strong>Cast:</strong> {cast.join(", ")}
-              </>
-            )}
-          </p>
-        )}
-        {(streamProviders.length > 0 || rentBuyProviders.length > 0 || watchLink) && (
-          <p className="movie-streaming">
-            {streamProviders.length > 0 && (
-              <>
-                <strong>Stream on:</strong> {streamProviders.slice(0, 5).join(", ")}
-              </>
-            )}
-            {streamProviders.length > 0 && (rentBuyProviders.length > 0 || watchLink) && " · "}
-            {rentBuyProviders.length > 0 && (
-              <>
-                <strong>Rent/Buy:</strong> {rentBuyProviders.slice(0, 4).join(", ")}
-              </>
-            )}
-            {rentBuyProviders.length > 0 && watchLink && " · "}
+          </button>
+        </div>
+        <div className="movie-details">
+          <div className="eyebrow-row">
+            <p className="eyebrow">Featured recommendation</p>
+            <span className="score-chip">
+              ★ {scoreValue.toFixed(2)} / 5 Predicted
+            </span>
+          </div>
+          <h3>{cleanTitle}</h3>
+          {heroMeta.length > 0 && <p className="hero-meta">{heroMeta.join(" · ")}</p>}
+          {overview && <p className="movie-overview">{overview}</p>}
+          <div className="hero-pills">
+            {streamProviders.slice(0, 3).map((name, idx) => (
+              <span key={name} className={providerClass(name)}>
+                {idx === 0 ? `Stream: ${name}` : name}
+              </span>
+            ))}
+            {streamProviders.length === 0 &&
+              rentBuyProviders.slice(0, 2).map((name, idx) => (
+                <span key={name} className="pill-ghost">
+                  {idx === 0 ? `Rent/Buy: ${name}` : name}
+                </span>
+              ))}
+            <button
+              type="button"
+              className="pill-ghost"
+              onClick={() => onInspect?.(movie)}
+            >
+              Why this pick? ▾
+            </button>
             {watchLink && (
-              <a href={watchLink} target="_blank" rel="noopener noreferrer">
-                Watch options
+              <a
+                href={watchLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="pill-ghost"
+              >
+                Watch options ↗
               </a>
             )}
-          </p>
-        )}
-        {overview &&
-          (featured ? (
-            <p className="movie-overview">{overview}</p>
+          </div>
+          <div className="hero-actions">
+            {canWatchlist && (
+              <WatchlistToggle
+                movieId={movie.movie_id}
+                title={movie.title}
+                inWatchlist={movie.in_watchlist}
+                onToggleWatchlist={onToggleWatchlist}
+              />
+            )}
+            <div className="hero-rate-pill">
+              <StarRating
+                movieId={movie.movie_id}
+                title={movie.title}
+                userRating={movie.user_rating}
+                canRate={movie.can_rate}
+                onRate={onRate}
+              />
+            </div>
+            <button
+              type="button"
+              className="btn-outline"
+              onClick={() => onInspect?.(movie)}
+            >
+              Full cast &amp; details
+            </button>
+          </div>
+        </div>
+      </article>
+    );
+  }
+
+  const subParts = [year, (movie.genres || [])[0]].filter(Boolean);
+  const primaryStream = streamProviders[0] || null;
+
+  return (
+    <article
+      className="movie-card"
+      style={{ "--hue": (movie.movie_id * 47) % 360 }}
+    >
+      <div className="movie-art">
+        <button
+          type="button"
+          className="movie-art-trigger"
+          aria-label={`Inspect details for ${movie.title}`}
+          onClick={() => onInspect?.(movie)}
+        >
+          {poster ? (
+            <img
+              src={poster}
+              alt=""
+              loading="lazy"
+              onError={() => setFailedSources((previous) => [...previous, poster])}
+            />
           ) : (
-            <details className="movie-synopsis">
-              <summary>Synopsis</summary>
-              <p>{overview}</p>
-            </details>
-          ))}
-        {movie.votes != null ? <>
-          <p className="movie-score"><strong>{movie.average.toFixed(2)}</strong><span>Audience average / 5</span></p>
-          <p className="movie-meta">{movie.votes.toLocaleString()} MovieLens ratings</p>
-        </> : <>
-        <p className="movie-score"><strong>{movie.score.toFixed(2)}</strong><span>Predicted rating / 5</span></p>
-        <details>
-          <summary>Why this movie?</summary>
-          {movie.matched_genres.length > 0 && <p>Matches your selected genres: {movie.matched_genres.join(", ")}.</p>}
-          <p>{movie.scoring_explanation}</p>
-          {movie.training_rating_count != null && (
-            <p>{movie.training_rating_count.toLocaleString()} ratings for this title in the training data.</p>
+            <div className="cover" aria-label="Illustrated title cover">
+              <span>{cleanTitle}</span>
+            </div>
           )}
-        </details>
-        </>}
+          <div className="movie-art-vignette" aria-hidden="true" />
+        </button>
+        <span className="movie-rank" aria-label={`Rank ${movie.rank}`}>
+          #{movie.rank} · <strong>{scoreValue.toFixed(1)}★</strong>
+        </span>
+        {canWatchlist && (
+          <WatchlistToggle
+            movieId={movie.movie_id}
+            title={movie.title}
+            inWatchlist={movie.in_watchlist}
+            onToggleWatchlist={onToggleWatchlist}
+            compact
+          />
+        )}
+      </div>
+      <div className="movie-details">
+        <h3 title={movie.title}>{cleanTitle}</h3>
+        <div className="card-subrow">
+          <span className="card-subtext">{subParts.join(" · ") || "Film"}</span>
+          {primaryStream && (
+            <span className={providerClass(primaryStream)}>{primaryStream}</span>
+          )}
+        </div>
         <StarRating
           movieId={movie.movie_id}
           title={movie.title}
           userRating={movie.user_rating}
           canRate={movie.can_rate}
           onRate={onRate}
+          compact
+          trailing={
+            <button
+              type="button"
+              className="details-link"
+              aria-label={`Open details for ${movie.title}`}
+              onClick={() => onInspect?.(movie)}
+            >
+              Details ›
+            </button>
+          }
         />
-        {onToggleWatchlist && movie.can_watchlist !== false && typeof movie.in_watchlist === "boolean" && (
-          <WatchlistToggle
-            movieId={movie.movie_id}
-            title={movie.title}
-            inWatchlist={movie.in_watchlist}
-            onToggleWatchlist={onToggleWatchlist}
-          />
-        )}
       </div>
     </article>
   );
 }
 
-export function Shelf({ title, movies, onRate, onToggleWatchlist, description }) {
+export function Shelf({
+  title,
+  movies,
+  onRate,
+  onToggleWatchlist,
+  onInspect,
+  description,
+}) {
   const rail = useRef(null);
   const [edges, setEdges] = useState({ back: false, forward: false });
   useEffect(() => {
@@ -291,7 +647,9 @@ export function Shelf({ title, movies, onRate, onToggleWatchlist, description })
       node.removeEventListener("scroll", measure);
     };
   }, [movies.length]);
+
   if (!movies.length) return null;
+
   function scroll(direction) {
     const node = rail.current;
     const cards = node.children;
@@ -301,21 +659,127 @@ export function Shelf({ title, movies, onRate, onToggleWatchlist, description })
     const perPage = Math.max(1, Math.floor((node.clientWidth + 1) / stride));
     node.scrollTo({
       left: Math.max(0, current + direction * perPage) * stride,
-      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth",
+      behavior: matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
     });
   }
-  return <section className="shelf" aria-label={title}>
-      <header><h2>{title}</h2>
-        {(edges.back || edges.forward) && <div className="rail-controls">
-          <button type="button" disabled={!edges.back} aria-label="Previous movies" onClick={() => scroll(-1)}>‹</button>
-          <button type="button" disabled={!edges.forward} aria-label="Next movies" onClick={() => scroll(1)}>›</button>
-        </div>}
+
+  return (
+    <section className="shelf" aria-label={title}>
+      <header>
+        <div className="shelf-heading">
+          <h2>{title}</h2>
+          {description && <span className="shelf-desc">{description}</span>}
+        </div>
+        {(edges.back || edges.forward) && (
+          <div className="rail-controls">
+            <button
+              type="button"
+              disabled={!edges.back}
+              aria-label="Previous movies"
+              onClick={() => scroll(-1)}
+            >
+              ‹
+            </button>
+            <button
+              type="button"
+              disabled={!edges.forward}
+              aria-label="Next movies"
+              onClick={() => scroll(1)}
+            >
+              ›
+            </button>
+          </div>
+        )}
       </header>
-      {description && <p className="movie-meta">{description}</p>}
-      <div className="rail" style={{"--columns": Math.min(5, movies.length)}} ref={rail} tabIndex={0} aria-label={title}>
-        {movies.map(movie => <MovieCard key={movie.movie_id} movie={movie} onRate={onRate} onToggleWatchlist={onToggleWatchlist} />)}
+      <div
+        className="rail"
+        style={{ "--columns": Math.min(5, movies.length) }}
+        ref={rail}
+        tabIndex={0}
+        aria-label={title}
+      >
+        {movies.map((movie) => (
+          <MovieCard
+            key={movie.movie_id}
+            movie={movie}
+            onRate={onRate}
+            onToggleWatchlist={onToggleWatchlist}
+            onInspect={onInspect}
+          />
+        ))}
       </div>
-    </section>;
+    </section>
+  );
+}
+
+function GridApp({ data, onRate, onToggleWatchlist }) {
+  const [selectedId, setSelectedId] = useState(null);
+  const movies = data?.movies ?? [];
+  const selectedMovie =
+    selectedId != null
+      ? movies.find((movie) => movie.movie_id === selectedId) || null
+      : null;
+
+  useEffect(() => {
+    if (selectedId != null && !selectedMovie) {
+      setSelectedId(null);
+    }
+  }, [selectedId, selectedMovie]);
+
+  const handleInspect = (movie) => setSelectedId(movie.movie_id);
+
+  if (data?.community) {
+    return (
+      <>
+        <Shelf
+          title="Top rated on MovieLens"
+          description={data.description}
+          movies={movies}
+          onRate={onRate}
+          onToggleWatchlist={onToggleWatchlist}
+          onInspect={handleInspect}
+        />
+        <MovieDetailModal
+          movie={selectedMovie}
+          onClose={() => setSelectedId(null)}
+          onRate={onRate}
+          onToggleWatchlist={onToggleWatchlist}
+        />
+      </>
+    );
+  }
+
+  const [first, ...others] = movies;
+  if (!first) return null;
+
+  return (
+    <>
+      <MovieCard
+        key={first.movie_id}
+        movie={first}
+        featured
+        onRate={onRate}
+        onToggleWatchlist={onToggleWatchlist}
+        onInspect={handleInspect}
+      />
+      <Shelf
+        title="More for you"
+        description="Click any poster or Details › for full cast, synopsis, and streaming options."
+        movies={others}
+        onRate={onRate}
+        onToggleWatchlist={onToggleWatchlist}
+        onInspect={handleInspect}
+      />
+      <MovieDetailModal
+        movie={selectedMovie}
+        onClose={() => setSelectedId(null)}
+        onRate={onRate}
+        onToggleWatchlist={onToggleWatchlist}
+      />
+    </>
+  );
 }
 
 const roots = new WeakMap();
@@ -328,16 +792,13 @@ export default function render({ parentElement, data, setTriggerValue }) {
     roots.set(element, root);
   }
 
-  const movies = data?.movies ?? [];
-  const onRate = rating => setTriggerValue("rating", rating);
-  const onToggleWatchlist = payload => setTriggerValue("watchlist", payload);
-  if (data?.community) {
-    root.render(<Shelf title="Top rated on MovieLens" description={data.description} movies={movies} onRate={onRate} onToggleWatchlist={onToggleWatchlist} />);
-  } else {
-    const [first, ...others] = movies;
-    root.render(first ? <>
-      <MovieCard key={first.movie_id} movie={first} featured onRate={onRate} onToggleWatchlist={onToggleWatchlist} />
-      <Shelf title="More for you" movies={others} onRate={onRate} onToggleWatchlist={onToggleWatchlist} />
-    </> : null);
-  }
+  const onRate = (rating) => setTriggerValue("rating", rating);
+  const onToggleWatchlist = (payload) => setTriggerValue("watchlist", payload);
+  root.render(
+    <GridApp
+      data={data}
+      onRate={onRate}
+      onToggleWatchlist={onToggleWatchlist}
+    />,
+  );
 }

@@ -58,6 +58,7 @@ except ModuleNotFoundError:  # When launched directly from app/
 BACKEND_URL = os.getenv("API_URL", "http://localhost:8000")
 MIN_RATINGS = 3
 RATINGS_PER_BATCH = 10
+DEFAULT_RECOMMENDATION_LIMIT = 20
 SUPPORTED_REGIONS = ("DE", "AT", "CH", "US", "GB", "FR", "ES")
 DEFAULT_REGION = "DE"
 
@@ -79,52 +80,545 @@ SCORING_EXPLANATIONS = {
 
 PAGE_STYLE = """
 <style>
+[data-testid="stSidebar"],
+[data-testid="stSidebarCollapsedControl"] {
+    display: none;
+}
+.stApp {
+    background: #111217;
+    color: #f7f3eb;
+}
 .block-container {
-    max-width: 1450px;
-    padding-top: 2.75rem;
-    padding-bottom: 4rem;
+    max-width: 1380px;
+    padding-top: 3.75rem;
+    padding-bottom: 3.5rem;
+}
+header[data-testid="stHeader"] {
+    background: rgba(17, 18, 23, 0.82);
+    backdrop-filter: blur(8px);
+}
+
+/* Primary & secondary buttons */
+button[kind="primary"],
+button[data-testid="stBaseButton-primary"],
+button[data-testid="stBaseButton-primaryFormSubmit"],
+[data-testid="stFormSubmitButton"] button[kind="primary"] {
+    background: linear-gradient(135deg, #e8ad60, #d49442);
+    color: #141318 !important;
+    border: 1px solid #e8ad60;
+    font-weight: 700;
+    border-radius: 0.65rem;
+}
+button[kind="primary"] *,
+button[data-testid="stBaseButton-primary"] *,
+button[data-testid="stBaseButton-primaryFormSubmit"] *,
+[data-testid="stFormSubmitButton"] button[kind="primary"] * {
+    color: #141318 !important;
+    font-weight: 700;
+}
+button[kind="primary"]:hover,
+button[data-testid="stBaseButton-primary"]:hover,
+button[data-testid="stBaseButton-primaryFormSubmit"]:hover,
+[data-testid="stFormSubmitButton"] button[kind="primary"]:hover {
+    background: linear-gradient(135deg, #f0bc75, #dfa14f);
+    border-color: #f0bc75;
+    color: #141318 !important;
+}
+button[kind="secondary"] {
+    background: rgba(255, 255, 255, 0.04);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    color: #f2ece2;
+    border-radius: 0.65rem;
+}
+button[kind="secondary"]:hover {
+    border-color: rgba(232, 173, 96, 0.55);
+    color: #fbf6ed;
+}
+
+/* Elevated card borders & metrics */
+[data-testid="stVerticalBlockBorderWrapper"] {
+    background: #181a21;
+    border: 1px solid rgba(255, 255, 255, 0.08) !important;
+    border-radius: 0.95rem !important;
 }
 [data-testid="stMetric"] {
-    border-left: 3px solid #0f766e;
-    padding-left: 0.9rem;
-    min-height: 5rem;
+    background: #181a21;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-left: 3px solid #e8ad60;
+    border-radius: 0.85rem;
+    padding: 0.9rem 1.05rem;
+    min-height: 5.2rem;
+}
+[data-testid="stMetricLabel"] {
+    color: #a6a096;
 }
 [data-testid="stMetricValue"] {
     font-size: 1.45rem;
+    color: #fbf6ed;
 }
 [data-testid="stMetricValue"] > div {
     white-space: normal;
     overflow-wrap: anywhere;
 }
-.taste-header {
-    background: radial-gradient(ellipse at 93% 5%, #55394b, transparent 62%), #18181e;
-    color: #fff6e8; border-radius: 1rem; padding: clamp(1.4rem, 4vw, 3rem);
-    margin-bottom: .65rem;
+
+/* Editorial Top Bar */
+.st-key-editorial_topbar {
+    padding: 0.25rem 0 0.85rem;
+    margin-bottom: 0.85rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
 }
-.taste-header h1 { font: 600 clamp(2.2rem, 5vw, 3.8rem)/1.07 Georgia, serif;
-    color: inherit; margin: 0 0 .6rem; padding: 0; letter-spacing: -.045em; }
-.taste-header p { color: #e0d8d1; margin: 0; }
-.diary-cover { width: min(100%, 88px); aspect-ratio: 2 / 3; border-radius: .4rem;
-    overflow: hidden; background: repeating-radial-gradient(ellipse at 100% 0%,
-    transparent 0 9px, #ffffff25 10px 11px, transparent 12px 19px),
-    linear-gradient(140deg, hsl(var(--h) 32% 42%), #191820); }
-.diary-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.editorial-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.65rem;
+}
+.editorial-brand-mark {
+    width: 2rem;
+    height: 2rem;
+    border-radius: 0.55rem;
+    background: linear-gradient(135deg, #e8ad60, #b5782d);
+    color: #141318;
+    display: inline-grid;
+    place-items: center;
+    font-family: system-ui, -apple-system, sans-serif;
+    font-weight: 800;
+    font-size: 0.95rem;
+    flex-shrink: 0;
+}
+.editorial-brand-name {
+    font: 600 1.2rem/1 Georgia, serif;
+    color: #fbf6ed;
+    letter-spacing: -0.02em;
+}
+.editorial-user-pill {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.55rem;
+    color: #c8c1b6;
+    font-size: 0.86rem;
+}
+.editorial-user-pill strong {
+    color: #fbf6ed;
+}
+.editorial-avatar {
+    width: 1.9rem;
+    height: 1.9rem;
+    border-radius: 999px;
+    background: linear-gradient(135deg, #2a2d3a, #1d1f29);
+    border: 1px solid rgba(232, 173, 96, 0.4);
+    color: #e8ad60;
+    display: inline-grid;
+    place-items: center;
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+/* Centered pill navigation */
 .st-key-film_navigation [role="radiogroup"] {
-    display:flex; flex-wrap:wrap; gap:.3rem; padding:.3rem; width:fit-content;
-    border-radius:.8rem; border:1px solid #ffffff24; background:#201e22;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+    padding: 0.3rem;
+    width: fit-content;
+    margin: 0 auto 1.15rem;
+    border-radius: 0.85rem;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    background: #181a21;
 }
 .st-key-film_navigation [role="radiogroup"] label {
-    margin:0; border-radius:.5rem; padding:.45rem .85rem; color:#e4dcd2;
+    margin: 0;
+    border-radius: 0.6rem;
+    padding: 0.45rem 0.95rem;
+    color: #c8c1b6;
+    font-weight: 500;
+    transition: background 0.14s ease, color 0.14s ease;
+}
+.st-key-film_navigation [role="radiogroup"] label:hover {
+    color: #fbf6ed;
 }
 .st-key-film_navigation [role="radiogroup"] label:has(input:checked) {
-    background:#f4efe4; color:#222027;
+    background: #f5efe4;
+    color: #18171c;
+    font-weight: 650;
 }
-.st-key-film_navigation [role="radiogroup"] label:focus-within { outline:2px solid #e8ad60; }
-.st-key-film_navigation [role="radiogroup"] label > div:first-child { position:absolute; opacity:0; }
-.diary-title { font-size:1.15rem; line-height:1.3; min-height:2.6em; margin:0;
-    display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+.st-key-film_navigation [role="radiogroup"] label:focus-within {
+    outline: 2px solid #e8ad60;
+}
+.st-key-film_navigation [role="radiogroup"] label > div:first-child {
+    display: none !important;
+}
+.st-key-film_navigation [role="radiogroup"] label p {
+    margin: 0;
+    color: inherit;
+}
+.st-key-film_navigation [role="radiogroup"] label:has(input:checked) p {
+    color: #18171c !important;
+    font-weight: 650;
+}
+
+/* Section banners & filter bar */
+.taste-header {
+    background:
+        radial-gradient(ellipse at 90% 10%, rgba(232, 173, 96, 0.2), transparent 58%),
+        linear-gradient(115deg, #181a21 0%, #14151b 100%);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    color: #fbf6ed;
+    border-radius: 1.1rem;
+    padding: clamp(1.35rem, 3.2vw, 2.3rem);
+    margin-bottom: 1rem;
+}
+.taste-header h1 {
+    font: 600 clamp(1.9rem, 4vw, 3rem)/1.07 Georgia, serif;
+    color: inherit;
+    margin: 0 0 0.45rem;
+    padding: 0;
+    letter-spacing: -0.035em;
+}
+.taste-header p {
+    color: #c9c2b8;
+    margin: 0;
+    font-size: 0.95rem;
+}
+.st-key-editorial_filter_bar {
+    margin-bottom: 1.15rem;
+}
+
+/* Split-Screen Login & Welcome */
+.st-key-auth_card {
+    background: #171820;
+    border: 1px solid rgba(255, 255, 255, 0.09);
+    border-radius: 1.25rem;
+    padding: 1.85rem 2rem 1.4rem;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+}
+.auth-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.7rem;
+    margin-bottom: 0.65rem;
+}
+.auth-brand h1 {
+    font: 600 1.65rem/1.1 Georgia, serif;
+    color: #fbf6ed;
+    margin: 0;
+    padding: 0;
+    letter-spacing: -0.025em;
+}
+.auth-tagline {
+    color: #a9a398;
+    font-size: 0.9rem;
+    line-height: 1.5;
+    margin: 0 0 0.95rem;
+}
+.auth-footnote {
+    text-align: center;
+    font-size: 0.76rem;
+    color: #847f77;
+    margin: 0.75rem 0 0;
+}
+.auth-showcase {
+    position: relative;
+    min-height: 540px;
+    border-radius: 1.25rem;
+    overflow: hidden;
+    background: #0c0d12;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    display: flex;
+    align-items: flex-end;
+}
+.auth-mosaic {
+    position: absolute;
+    inset: -24px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+    transform: rotate(-6deg) scale(1.1);
+    opacity: 0.5;
+}
+.auth-mosaic-tile {
+    aspect-ratio: 2 / 3;
+    border-radius: 0.7rem;
+    overflow: hidden;
+    background: linear-gradient(140deg, hsl(var(--h) 30% 24%), #14151c);
+}
+.auth-mosaic-tile img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+}
+.auth-showcase-scrim {
+    position: absolute;
+    inset: 0;
+    background:
+        linear-gradient(90deg, rgba(17, 18, 23, 0.85) 0%, rgba(17, 18, 23, 0.35) 45%, rgba(17, 18, 23, 0.22) 100%),
+        linear-gradient(180deg, rgba(17, 18, 23, 0.35) 0%, transparent 35%, rgba(17, 18, 23, 0.92) 100%);
+}
+.auth-showcase-content {
+    position: relative;
+    z-index: 2;
+    width: 100%;
+    padding: 1.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+.auth-pill {
+    display: flex;
+    align-items: center;
+    gap: 0.8rem;
+    background: rgba(20, 22, 30, 0.82);
+    backdrop-filter: blur(12px);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 0.85rem;
+    padding: 0.78rem 1rem;
+    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
+}
+.auth-pill-icon {
+    width: 2.1rem;
+    height: 2.1rem;
+    border-radius: 0.55rem;
+    background: rgba(232, 173, 96, 0.18);
+    color: #e8ad60;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    line-height: 1;
+    font-weight: 700;
+    font-size: 0.95rem;
+    flex-shrink: 0;
+}
+.auth-pill strong {
+    display: block;
+    font-size: 0.88rem;
+    color: #fbf6ed;
+    line-height: 1.3;
+}
+.auth-pill span {
+    display: block;
+    font-size: 0.76rem;
+    color: #b8b2a6;
+    line-height: 1.35;
+}
+
+/* Diary & Watchlist cards */
+.diary-cover {
+    width: min(100%, 88px);
+    aspect-ratio: 2 / 3;
+    border-radius: 0.5rem;
+    overflow: hidden;
+    border: 1px solid rgba(255, 255, 255, 0.1);
+    background: repeating-radial-gradient(ellipse at 100% 0%,
+        transparent 0 9px, #ffffff20 10px 11px, transparent 12px 19px),
+        linear-gradient(140deg, hsl(var(--h) 30% 34%), #191820);
+}
+.diary-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.diary-title {
+    font-size: 1.1rem;
+    line-height: 1.3;
+    min-height: 2.6em;
+    margin: 0;
+    color: #fbf6ed;
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+}
+
+/* Taste Profile Bento (My Ratings) */
+.taste-grid {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 1rem;
+    margin: 1rem 0 1.5rem;
+}
+.taste-card {
+    background: #181a21;
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    border-radius: 0.95rem;
+    padding: 1.15rem 1.25rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.8rem;
+}
+.taste-card-eyebrow {
+    color: #e8ad60;
+    font-size: 0.7rem;
+    font-weight: 750;
+    text-transform: uppercase;
+    letter-spacing: 0.14em;
+    margin: 0;
+}
+.taste-card-sub {
+    color: #9e9990;
+    font-size: 0.78rem;
+    margin: -0.45rem 0 0;
+}
+.hist-bars {
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    gap: 0.55rem;
+    align-items: end;
+    height: 190px;
+    padding-top: 0.75rem;
+    margin: auto 0;
+}
+.hist-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.35rem;
+    height: 100%;
+    justify-content: flex-end;
+}
+.hist-count {
+    font-size: 0.75rem;
+    color: #c8c1b6;
+    font-variant-numeric: tabular-nums;
+}
+.hist-track {
+    width: 100%;
+    height: 132px;
+    display: flex;
+    align-items: flex-end;
+    background: rgba(255, 255, 255, 0.04);
+    border-radius: 0.45rem;
+    overflow: hidden;
+    padding: 3px;
+}
+.hist-fill {
+    width: 100%;
+    border-radius: 0.35rem;
+    background: linear-gradient(180deg, #f1c078 0%, #c88937 100%);
+    min-height: 4px;
+}
+.hist-fill.is-empty {
+    background: rgba(255, 255, 255, 0.07);
+    min-height: 3px;
+}
+.hist-label {
+    font-size: 0.75rem;
+    color: #e8ad60;
+    font-weight: 650;
+}
+.affinity-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.65rem;
+}
+.affinity-row {
+    display: flex;
+    flex-direction: column;
+    gap: 0.28rem;
+}
+.affinity-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+    font-size: 0.84rem;
+}
+.affinity-name {
+    color: #fbf6ed;
+    font-weight: 600;
+}
+.affinity-stat {
+    color: #c8c1b6;
+    font-size: 0.76rem;
+    font-variant-numeric: tabular-nums;
+}
+.affinity-stat strong {
+    color: #e8ad60;
+}
+.affinity-track {
+    width: 100%;
+    height: 7px;
+    background: rgba(255, 255, 255, 0.07);
+    border-radius: 999px;
+    overflow: hidden;
+}
+.affinity-fill {
+    height: 100%;
+    border-radius: 999px;
+    background: linear-gradient(90deg, #c88937, #f1c078);
+}
+.credit-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.45rem;
+}
+.credit-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 0.5rem;
+    font-size: 0.83rem;
+    padding: 0.35rem 0.55rem;
+    border-radius: 0.5rem;
+    background: rgba(255, 255, 255, 0.03);
+    border: 1px solid rgba(255, 255, 255, 0.05);
+}
+.credit-name {
+    color: #fbf6ed;
+    font-weight: 550;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.credit-stat {
+    color: #c8c1b6;
+    font-size: 0.74rem;
+    white-space: nowrap;
+    font-variant-numeric: tabular-nums;
+}
+.credit-stat strong {
+    color: #e8ad60;
+}
+.cast-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.4rem;
+}
+.cast-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.3rem;
+    padding: 0.24rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    color: #e4ddd2;
+    background: rgba(255, 255, 255, 0.05);
+    border: 1px solid rgba(255, 255, 255, 0.1);
+}
+.cast-pill strong {
+    color: #e8ad60;
+}
+.taste-empty {
+    color: #9e9990;
+    font-size: 0.82rem;
+    line-height: 1.45;
+    margin: 0;
+}
+
+/* Shared Footer */
+.st-key-editorial_footer {
+    margin-top: 2.5rem;
+    padding-top: 1.1rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
 @media(min-width: 641px) {
-    [class*="st-key-diary_entry_"] [data-testid="stCaptionContainer"] { min-height:3.3em; }
+    [class*="st-key-diary_entry_"] [data-testid="stCaptionContainer"] { min-height: 3.3em; }
+}
+@media(max-width: 960px) {
+    .taste-grid { grid-template-columns: 1fr; }
+}
+@media(max-width: 768px) {
+    .block-container { padding-top: 3.6rem; }
+    .editorial-user-pill { justify-content: flex-start; }
+    .auth-showcase { min-height: 310px; }
+    .st-key-auth_card { padding: 1.25rem; }
 }
 </style>
 """
@@ -994,7 +1488,6 @@ def render_dashboard(
     genres: list[str],
     ratings: dict[int, dict[str, Any]],
 ) -> None:
-    st.title("Your recommendations")
     st.caption(
         "The more movies you rate—whether good or bad—the better your recommendations become."
     )
@@ -1005,6 +1498,11 @@ def render_dashboard(
     saved_providers = list(st.session_state.get(STREAMING_PROVIDERS_KEY, []))
 
     if len(ratings) < MIN_RATINGS:
+        st.html(
+            '<header class="taste-header"><h1>Your recommendations</h1>'
+            "<p>Rate a few films you know to unlock personalized picks tailored to your taste.</p>"
+            "</header>"
+        )
         st.info(f"Rate {MIN_RATINGS - len(ratings)} more to get your first recommendations.")
         st.button(
             "Rate movies",
@@ -1040,31 +1538,32 @@ def render_dashboard(
         dict.fromkeys([*region_providers, *st.session_state.get(PROVIDERS_INPUT_KEY, [])])
     )
 
-    region_col, services_col = st.columns([1, 3])
-    selected_region = region_col.selectbox(
-        "Region",
-        options=list(SUPPORTED_REGIONS),
-        key=REGION_INPUT_KEY,
-        help="Show streaming availability and filter subscriptions for this country.",
-    )
-    selected_providers = list(
-        services_col.multiselect(
-            "My streaming services",
-            options=provider_options,
-            key=PROVIDERS_INPUT_KEY,
-            placeholder="All services (no filter)",
-            help="Filter recommendations to movies currently streamable on your subscriptions.",
+    with st.container(border=True, key="editorial_filter_bar"):
+        region_col, services_col = st.columns([1, 3.5], vertical_alignment="bottom")
+        selected_region = region_col.selectbox(
+            "Region",
+            options=list(SUPPORTED_REGIONS),
+            key=REGION_INPUT_KEY,
+            help="Show streaming availability and filter subscriptions for this country.",
         )
-    )
+        selected_providers = list(
+            services_col.multiselect(
+                "My streaming services",
+                options=provider_options,
+                key=PROVIDERS_INPUT_KEY,
+                placeholder="All services (no filter)",
+                help="Filter recommendations to movies currently streamable on your subscriptions.",
+            )
+        )
+
+    limit = DEFAULT_RECOMMENDATION_LIMIT
+
     if selected_region != saved_region or selected_providers != saved_providers:
         if client.token:
             persist_streaming_preferences(selected_region, selected_providers, client=client)
         else:
             st.session_state[STREAMING_REGION_KEY] = selected_region
             st.session_state[STREAMING_PROVIDERS_KEY] = selected_providers
-
-    with st.sidebar:
-        limit = st.slider("Number of recommendations", 1, 20, 20, key=LIMIT_KEY)
 
     try:
         candidates = genres or client.get_genres()["genres"]
@@ -1104,7 +1603,6 @@ def render_dashboard(
         for rank, movie in enumerate(movies, start=1):
             render_movie_card(rank, movie, client, genres, ratings)
         render_community_shelf(client, ratings)
-        render_metrics(genres, ratings)
         return
 
     watchlist = st.session_state.get(WATCHLIST_KEY, {})
@@ -1146,8 +1644,6 @@ def render_dashboard(
         f"Scores estimate your rating out of 5 · Model {response.get('model_version', 'unknown')}"
     )
     render_community_shelf(client, ratings)
-    st.subheader("Your taste profile")
-    render_metrics(genres, ratings)
 
     if _handle_grid_watchlist_event(
         getattr(result, "watchlist", None),
@@ -1244,10 +1740,14 @@ def render_watchlist(
         return
 
     st.metric("Saved to watch", len(items))
-    for item in items:
+    for i, item in enumerate(items):
+        if i % 2 == 0:
+            columns = st.columns(2)
         movie_id = int(item["movie_id"])
         title = str(item["title"])
-        with st.container(border=True, key=f"watchlist_entry_{movie_id}"):
+        with columns[i % 2].container(
+            border=True, height="stretch", key=f"watchlist_entry_{movie_id}"
+        ):
             with render_poster(item, client):
                 st.subheader(title)
                 render_movie_metadata(item)
@@ -1280,6 +1780,208 @@ def render_watchlist(
                         st.rerun()
 
 
+def build_taste_profile_stats(
+    ratings: dict[int, dict[str, Any]],
+    metadata_by_id: dict[int, dict[str, Any]],
+) -> dict[str, Any]:
+    """Compute rating distribution, top genres, favorite directors, and recurring cast."""
+    distribution = {star: 0 for star in range(1, 6)}
+    genre_totals: dict[str, list[float]] = {}
+    director_totals: dict[str, list[float]] = {}
+    cast_totals: dict[str, list[float]] = {}
+
+    for movie_id, entry in ratings.items():
+        score = int(entry["rating"])
+        if 1 <= score <= 5:
+            distribution[score] += 1
+
+        meta = metadata_by_id.get(int(movie_id)) or {}
+        for genre in meta.get("genres") or []:
+            name = str(genre).strip()
+            if name:
+                bucket = genre_totals.setdefault(name, [0.0, 0.0])
+                bucket[0] += score
+                bucket[1] += 1
+
+        for director in (meta.get("directors") or [])[:3]:
+            name = str(director).strip()
+            if name:
+                bucket = director_totals.setdefault(name, [0.0, 0.0])
+                bucket[0] += score
+                bucket[1] += 1
+
+        for actor in (meta.get("cast") or [])[:5]:
+            name = str(actor).strip()
+            if name:
+                bucket = cast_totals.setdefault(name, [0.0, 0.0])
+                bucket[0] += score
+                bucket[1] += 1
+
+    def _rank_bucket(totals: dict[str, list[float]], limit: int) -> list[dict[str, Any]]:
+        rows = [
+            {
+                "name": name,
+                "avg_rating": round(total_score / count, 2),
+                "count": int(count),
+            }
+            for name, (total_score, count) in totals.items()
+            if count > 0
+        ]
+        rows.sort(
+            key=lambda item: (
+                0 if item["count"] >= 2 else 1,
+                -item["avg_rating"],
+                -item["count"],
+                item["name"].casefold(),
+            )
+        )
+        return rows[:limit]
+
+    return {
+        "distribution": distribution,
+        "top_genres": _rank_bucket(genre_totals, limit=5),
+        "top_directors": _rank_bucket(director_totals, limit=4),
+        "top_cast": _rank_bucket(cast_totals, limit=6),
+    }
+
+
+def _load_rated_movie_metadata(
+    client: RecommenderAPIClient | None,
+    movie_ids: tuple[int, ...],
+) -> dict[int, dict[str, Any]]:
+    if client is None or not movie_ids:
+        return {}
+    try:
+        if isinstance(client, RecommenderAPIClient):
+            return community_metadata(client.base_url, movie_ids, DEFAULT_REGION, client)
+        raw = client.get_catalog_movies(list(movie_ids), region=DEFAULT_REGION)
+        if isinstance(raw, dict) and isinstance(raw.get("movies"), list):
+            return {
+                int(item["movie_id"]): item
+                for item in raw["movies"]
+                if isinstance(item, dict) and "movie_id" in item
+            }
+    except APIError:
+        return {}
+    return {}
+
+
+def render_taste_profile(
+    genres: list[str],
+    ratings: dict[int, dict[str, Any]],
+    *,
+    client: RecommenderAPIClient | None = None,
+) -> None:
+    """Render the Editorial Cinema Taste Profile bento inside My Ratings."""
+    if not ratings:
+        return
+
+    movie_ids = tuple(sorted(int(mid) for mid in ratings))
+    metadata_by_id = _load_rated_movie_metadata(client, movie_ids)
+    stats = build_taste_profile_stats(ratings, metadata_by_id)
+
+    dist = stats["distribution"]
+    max_count = max(dist.values()) if dist else 0
+    hist_cols: list[str] = []
+    for star in range(1, 6):
+        count = dist[star]
+        pct = round((count / max_count) * 100) if max_count > 0 else 0
+        fill_cls = "hist-fill" if count > 0 else "hist-fill is-empty"
+        height_style = f"height:{max(pct, 8)}%" if count > 0 else "height:4%"
+        hist_cols.append(
+            f'<div class="hist-col">'
+            f'<span class="hist-count">{count}</span>'
+            f'<div class="hist-track"><div class="{fill_cls}" style="{height_style}"></div></div>'
+            f'<span class="hist-label">{star}★</span>'
+            f"</div>"
+        )
+
+    top_genres = stats["top_genres"]
+    if top_genres:
+        genre_rows = []
+        for item in top_genres:
+            width_pct = min(100, max(10, round((item["avg_rating"] / 5.0) * 100)))
+            film_word = "film" if item["count"] == 1 else "films"
+            genre_rows.append(
+                f'<div class="affinity-row">'
+                f'<div class="affinity-head">'
+                f'<span class="affinity-name">{escape(item["name"])}</span>'
+                f'<span class="affinity-stat"><strong>{item["avg_rating"]:.1f}★</strong> · '
+                f"{item['count']} {film_word}</span>"
+                f"</div>"
+                f'<div class="affinity-track">'
+                f'<div class="affinity-fill" style="width:{width_pct}%"></div>'
+                f"</div>"
+                f"</div>"
+            )
+        genres_body = f'<div class="affinity-list">{"".join(genre_rows)}</div>'
+    elif genres:
+        pills = "".join(f'<span class="cast-pill">{escape(g)}</span>' for g in genres[:6])
+        genres_body = (
+            '<p class="taste-empty">Selected onboarding genres:</p>'
+            f'<div class="cast-pills">{pills}</div>'
+        )
+    else:
+        genres_body = '<p class="taste-empty">Rate more movies to see your top-rated genres.</p>'
+
+    top_directors = stats["top_directors"]
+    top_cast = stats["top_cast"]
+    if top_directors:
+        director_rows = []
+        for item in top_directors:
+            film_word = "film" if item["count"] == 1 else "films"
+            director_rows.append(
+                f'<div class="credit-item">'
+                f'<span class="credit-name">{escape(item["name"])}</span>'
+                f'<span class="credit-stat"><strong>{item["avg_rating"]:.1f}★</strong> · '
+                f"{item['count']} {film_word}</span>"
+                f"</div>"
+            )
+        directors_html = f'<div class="credit-list">{"".join(director_rows)}</div>'
+    else:
+        directors_html = (
+            '<p class="taste-empty">Director insights appear once rated films have metadata.</p>'
+        )
+
+    if top_cast:
+        cast_html = (
+            '<p class="taste-card-eyebrow" style="margin-top:.3rem">Recurring Cast</p>'
+            '<div class="cast-pills">'
+            + "".join(
+                f'<span class="cast-pill">{escape(item["name"])} '
+                f"<strong>{item['avg_rating']:.1f}★</strong></span>"
+                for item in top_cast
+            )
+            + "</div>"
+        )
+    else:
+        cast_html = ""
+
+    st.subheader("Your taste profile")
+    st.html(
+        f"""
+        <section class="taste-grid" aria-label="Your taste profile">
+          <div class="taste-card">
+            <p class="taste-card-eyebrow">Rating Distribution</p>
+            <p class="taste-card-sub">How your {len(ratings)} saved ratings spread from 1★ to 5★</p>
+            <div class="hist-bars">{"".join(hist_cols)}</div>
+          </div>
+          <div class="taste-card">
+            <p class="taste-card-eyebrow">Top Genres</p>
+            <p class="taste-card-sub">Ranked by your actual ratings &amp; consistency</p>
+            {genres_body}
+          </div>
+          <div class="taste-card">
+            <p class="taste-card-eyebrow">Favorite Directors</p>
+            <p class="taste-card-sub">Filmmakers &amp; cast you rate highest</p>
+            {directors_html}
+            {cast_html}
+          </div>
+        </section>
+        """
+    )
+
+
 def render_my_ratings(
     genres: list[str],
     ratings: dict[int, dict[str, Any]],
@@ -1288,7 +1990,8 @@ def render_my_ratings(
 ) -> None:
     st.html(
         '<header class="taste-header"><h1>My Ratings</h1>'
-        "<p>Your film diary. Revisit a score or compare it with the original prediction.</p></header>"
+        "<p>Your taste profile and film diary. Revisit a score or compare it with the original "
+        "prediction.</p></header>"
     )
 
     if not ratings:
@@ -1301,6 +2004,9 @@ def render_my_ratings(
     total.metric("Films rated", len(scores))
     average.metric("Average rating", f"{sum(scores) / len(scores):.1f} / 5")
     highest.metric("Highest rating", f"{max(scores)} / 5")
+
+    render_taste_profile(genres, ratings, client=client)
+    st.subheader("Your rated films")
 
     updated: dict[int, dict[str, Any]] = {}
     ordered = sorted(ratings.items(), key=lambda item: item[1]["title"].casefold())
@@ -1373,13 +2079,21 @@ def render_my_ratings(
         )
 
 
-def main() -> None:
-    st.set_page_config(page_title="Movie Recommender", layout="wide")
-    st.markdown(PAGE_STYLE, unsafe_allow_html=True)
-    with st.sidebar:
+def render_footer_credits() -> None:
+    with st.container(key="editorial_footer"):
         render_credits()
 
+
+def main() -> None:
+    st.set_page_config(
+        page_title="Movie Recommender",
+        layout="wide",
+        initial_sidebar_state="collapsed",
+    )
+    st.markdown(PAGE_STYLE, unsafe_allow_html=True)
+
     if not render_auth_gate():
+        render_footer_credits()
         return
 
     client = get_api_client(
@@ -1399,9 +2113,20 @@ def main() -> None:
 
     if st.session_state[PAGE_KEY] not in PAGES:
         st.session_state[PAGE_KEY] = default_page
+
+    def _format_nav(option: str) -> str:
+        if option == "Watchlist" and watchlist:
+            return f"Watchlist ({len(watchlist)})"
+        return option
+
     with st.container(key="film_navigation"):
         page = st.radio(
-            "Navigate", PAGES, key=PAGE_KEY, horizontal=True, label_visibility="collapsed"
+            "Navigate",
+            PAGES,
+            key=PAGE_KEY,
+            horizontal=True,
+            label_visibility="collapsed",
+            format_func=_format_nav,
         )
 
     if page == "Rate Movies":
@@ -1412,6 +2137,8 @@ def main() -> None:
         render_watchlist(client, ratings, watchlist)
     else:
         render_my_ratings(genres, ratings, client=client)
+
+    render_footer_credits()
 
 
 if __name__ == "__main__":
