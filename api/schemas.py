@@ -85,6 +85,7 @@ class RecommendationResponse(BaseModel):
 
 
 class HealthResponse(BaseModel):
+    ranking_method: Literal["mf", "popularity"] | None = None
     status: str = Field(..., examples=["healthy"])
     model_version: str = Field(..., examples=["movielens-v1"])
     using_fallback: bool = Field(default=False)

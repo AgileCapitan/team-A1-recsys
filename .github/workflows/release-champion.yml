@@ -3,6 +3,10 @@ name: Release evaluated champion
 on:
   schedule:
     - cron: "*/15 * * * *"
+  workflow_run:
+    workflows: [Train Recommender]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
@@ -15,8 +19,11 @@ concurrency:
 
 jobs:
   release:
-    # Enable only after #29–30 / #38–40 supply the documented decision contract.
-    if: vars.CHAMPION_RELEASE_ENABLED == 'true'
+    if: >-
+      vars.CHAMPION_RELEASE_ENABLED == 'true' &&
+      (github.event_name != 'workflow_run' ||
+       (github.event.workflow_run.conclusion == 'success' &&
+        github.event.workflow_run.head_repository.full_name == github.repository))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -47,4 +54,5 @@ jobs:
           test -n "$REGISTERED_MODEL"
           test -n "$MLFLOW_TRACKING_PASSWORD"
           case "$MLFLOW_TRACKING_URI" in https://*) ;; *) exit 1 ;; esac
+          python -m src.models.select_champion --registered-model "$REGISTERED_MODEL"
           python -m src.serving.release_champion --registered-model "$REGISTERED_MODEL"

@@ -310,6 +310,7 @@ def health_check(predictor: BasePredictor = Depends(get_predictor)):
         model_version=getattr(predictor, "model_version", "unknown"),
         using_fallback=using_fallback,
         artifact_loaded=bool(getattr(predictor, "artifact_loaded", False)),
+        ranking_method=getattr(predictor, "ranking_method", None),
         catalog_loaded=bool(getattr(predictor, "catalog_loaded", False)),
         fallback_reason=getattr(predictor, "fallback_reason", None),
     )

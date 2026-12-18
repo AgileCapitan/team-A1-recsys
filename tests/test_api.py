@@ -321,3 +321,27 @@ def test_dependency_injection_override():
         assert data["recommendations"][0]["title"] == "Test Movie 1"
     finally:
         app.dependency_overrides.clear()
+
+
+def test_staged_champion_ranks_known_user_through_api(tmp_path, monkeypatch):
+    predictor = _build_fixture_predictor(tmp_path)
+    monkeypatch.setenv("MODEL_ARTIFACT_PATH", str(predictor.model_path))
+    monkeypatch.setenv("CATALOG_PATH", str(tmp_path / "movie-catalog.csv"))
+    monkeypatch.setenv("ALLOW_FALLBACK_PREDICTOR", "false")
+    manifest = tmp_path / "staged-version.json"
+
+    def response_for(method):
+        with TestClient(app) as serving:
+            assert serving.get("/health").json()["ranking_method"] == method
+            response = serving.post("/recommend", json={"user_id": 1, "top_k": 4})
+            assert response.status_code == 200
+            return response.json()["recommendations"]
+
+    default = response_for("mf")
+    manifest.write_text('{"ranking_method":"mf"}')
+    assert response_for("mf") == default
+    manifest.write_text('{"ranking_method":"popularity"}')
+    popular = response_for("popularity")
+    assert [row["movie_id"] for row in popular] == [30, 40, 50, 60]
+    assert [row["score"] for row in popular] == [2, 2, 1, 1]
+    assert [row["movie_id"] for row in default] == [60, 50, 30, 40]

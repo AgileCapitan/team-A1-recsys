@@ -117,6 +117,11 @@ def resolve_champion(tracking, name, work):
         "Evaluation decision does not identify the resolved champion",
     )
     require(decision.get("decision") in ("promoted", "retained"), "Missing promotion decision")
+    method = decision.get("ranking_method")
+    require(
+        method in ("mf", "popularity") and method == version.tags.get("release.ranking_method"),
+        "Champion ranking method must match the evaluation decision",
+    )
     if decision["decision"] == "retained":
         return version, source, decision, evaluation_id
 
@@ -229,7 +234,7 @@ def release_champion(tracking, storage, bucket, name, work, *, deployments=None)
         "Evaluated model SHA-256 mismatch",
     )
     catalog_path, catalog_key, manifest_key = matching_catalog(storage, bucket, source, work)
-    predictor = ModelPredictor(model_path, catalog_path)
+    predictor = ModelPredictor(model_path, catalog_path, ranking_method=decision["ranking_method"])
     require(1 in predictor.history, "Release smoke user 1 must be a known training user")
     model_key = prefix + "model.joblib"
     manifest = stage_artifacts.validate_and_write_manifest(
@@ -239,6 +244,7 @@ def release_champion(tracking, storage, bucket, name, work, *, deployments=None)
         catalog_key=catalog_key,
         manifest_path=work / "validated.json",
         expected_version=decision["bundle_version"],
+        ranking_method=decision["ranking_method"],
         mlflow_run_id=version.run_id,
     )
     # No timestamps: repeated attempts must produce the same immutable release record.
@@ -286,6 +292,8 @@ def release_champion(tracking, storage, bucket, name, work, *, deployments=None)
                 "--deploy",
                 "--mlflow-run-id",
                 version.run_id,
+                "--ranking-method",
+                decision["ranking_method"],
                 "--release-id",
                 release_id,
             ]

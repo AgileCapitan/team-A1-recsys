@@ -117,11 +117,10 @@ verifies the ratings checksum, and logs the bundle, dataset identity, and
 training metrics to shared MLflow. An identical completed run skips training.
 The same job runs the [offline quality check](docs/offline-quality.md) for a new or previously unevaluated training run. See the [course demo evidence](docs/demo-evidence.md) for verified runs and outstanding acceptance checks.
 
-The opt-in [evaluated champion release](docs/champion-release.md) workflow (#109)
-consumes an explicit evaluation decision and immutable registry version, verifies
-the exact run bundle and matching dataset catalog, and hands their keys/checksums
-to Oracle staging. It stays disabled while the evaluation policy and registry
-producer contract (#29–30, #38–40) remain dependencies.
+The opt-in [evaluated champion release](docs/champion-release.md) workflow selects by
+NDCG@10, retains a comparable incumbent on ties, registers the exact source bundle and
+publishes the selected ranking method to Oracle staging. Registry writes and champion
+rollout require the explicit release gate.
 
 Training uses the existing B2 repository variables and secrets. After shared
 MLflow is reachable, add the HTTPS login password as the

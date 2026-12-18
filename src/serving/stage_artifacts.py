@@ -36,6 +36,7 @@ def validate_and_write_manifest(
     catalog_key: str,
     manifest_path: Path,
     expected_version: str | None = None,
+    ranking_method: str = "mf",
     mlflow_run_id: str | None = None,
     git_sha: str | None = None,
     expected_model_sha256: str | None = None,
@@ -54,7 +55,9 @@ def validate_and_write_manifest(
         if expected and sha256_hex(content) != expected:
             raise ValueError(f"{label} SHA-256 mismatch.")
 
-    predictor = ModelPredictor(model_path=model_file, catalog_path=catalog_file)
+    predictor = ModelPredictor(
+        model_path=model_file, catalog_path=catalog_file, ranking_method=ranking_method
+    )
     if not predictor.artifact_loaded or predictor.using_fallback:
         raise ValueError("Model artifact did not load into ModelPredictor.")
     if not predictor.catalog_loaded:
@@ -75,6 +78,7 @@ def validate_and_write_manifest(
         raise ValueError("Loaded catalog contains no genres.")
 
     manifest = {
+        "ranking_method": ranking_method,
         "model_version": predictor.model_version,
         "model_key": model_key,
         "model_sha256": sha256_hex(model_bytes),
@@ -86,6 +90,11 @@ def validate_and_write_manifest(
         "git_sha": git_sha.strip() if git_sha and git_sha.strip() else None,
         "staged_at_utc": datetime.now(UTC).isoformat(),
     }
+
+    if model_key.startswith("models/champions/"):
+        if 1 not in predictor.model.user_rows or 1 not in predictor.history:
+            raise ValueError("Champion smoke user 1 must be a known training user.")
+        manifest["expected_user_1_top3_ids"] = [int(rec["movie_id"]) for rec in recommendations]
 
     destination = Path(manifest_path)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -169,6 +178,8 @@ def _dispatch_deployment(summary: dict[str, Any], mlflow_run_id: str | None) -> 
             inputs[field] = summary[artifact]["sha256"]
     if summary.get("release_id"):
         inputs["release_id"] = summary["release_id"]
+    if summary.get("ranking_method"):
+        inputs["ranking_method"] = summary["ranking_method"]
     if mlflow_run_id:
         inputs["mlflow_run_id"] = mlflow_run_id
 
@@ -205,6 +216,7 @@ def main(argv: list[str] | None = None) -> None:
     validate_cmd.add_argument("--model-key", required=True)
     validate_cmd.add_argument("--catalog-key", required=True)
     validate_cmd.add_argument("--manifest", type=Path, required=True)
+    validate_cmd.add_argument("--ranking-method", choices=("mf", "popularity"), default="mf")
     validate_cmd.add_argument("--expected-version", default=None)
     validate_cmd.add_argument("--mlflow-run-id", default=None)
     validate_cmd.add_argument("--git-sha", default=None)
@@ -229,6 +241,7 @@ def main(argv: list[str] | None = None) -> None:
         action="store_true",
         help="Reuse existing objects only after full size/checksum verification.",
     )
+    upload_cmd.add_argument("--ranking-method", choices=("mf", "popularity"))
     upload_cmd.add_argument("--release-id", default=None)
     upload_cmd.add_argument("--mlflow-run-id", help="MLflow run ID to record during deployment.")
 
@@ -241,6 +254,7 @@ def main(argv: list[str] | None = None) -> None:
             catalog_key=args.catalog_key,
             manifest_path=args.manifest,
             expected_version=args.expected_version,
+            ranking_method=args.ranking_method,
             mlflow_run_id=args.mlflow_run_id,
             git_sha=args.git_sha,
             expected_model_sha256=args.expected_model_sha256,
@@ -257,6 +271,8 @@ def main(argv: list[str] | None = None) -> None:
             catalog_key=args.catalog_key,
             reuse_verified=args.reuse_verified,
         )
+        if args.ranking_method:
+            result["ranking_method"] = args.ranking_method
         if args.release_id:
             result["release_id"] = args.release_id
         print(json.dumps(result, indent=2), flush=args.deploy)
