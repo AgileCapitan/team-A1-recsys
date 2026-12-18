@@ -5,8 +5,11 @@ on:
     branches: [main]
     paths:
       - .github/workflows/train-recommender.yml
+      - pipelines/retraining/dvc.yaml
+      - src/data/split.py
       - src/models/**
       - src/data/storage.py
+      - src/data/split.py
       - requirements.txt
   workflow_run:
     workflows: [Deploy to Cloud VM]
@@ -92,9 +95,6 @@ jobs:
           MLFLOW_TRACKING_PASSWORD: ${{ secrets.MLFLOW_TRACKING_PASSWORD }}
           MLFLOW_HTTP_REQUEST_TIMEOUT: "30"
           MLFLOW_HTTP_REQUEST_MAX_RETRIES: "2"
+          MONITOR_DIGEST: ${{ hashFiles('src/models/offline_evaluation.py', 'src/models/quality_monitor.py', 'src/data/split.py') }}
           TRAINER_DIGEST: ${{ hashFiles('src/models/batch_recommend.py', 'src/models/recommender.py', 'src/models/mlflow_config.py', 'src/models/params.yaml', 'src/data/storage.py', 'requirements.txt') }}
-        run: |
-          python -m src.models.train_from_b2 \
-            --artifact "$RUNNER_TEMP/movielens-v1.joblib" \
-            --trainer-digest "$TRAINER_DIGEST" \
-            --commit "$GITHUB_SHA"
+        run: dvc repro pipelines/retraining/dvc.yaml:train

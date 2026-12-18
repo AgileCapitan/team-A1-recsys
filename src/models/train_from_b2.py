@@ -12,6 +12,7 @@ from mlflow import MlflowClient
 from src.data.storage import PROCESSED_PREFIX, StorageSettings, download, make_client, sha256_hex
 from src.models.batch_recommend import train_and_save
 from src.models.mlflow_config import load_params
+from src.models.quality_monitor import monitor_run
 
 DATASET_PREFIX = PROCESSED_PREFIX.rsplit("/", 2)[0] + "/"
 MANIFEST_KEY = re.compile(rf"{re.escape(DATASET_PREFIX)}v([1-9][0-9]*)/manifest\.json")
@@ -31,7 +32,7 @@ def latest_manifest_key(client, bucket):
     return max(manifests)[1]
 
 
-def train_from_b2(artifact: Path, trainer_digest: str, commit: str):
+def train_from_b2(artifact: Path, trainer_digest: str, commit: str, monitor_digest: str):
     tracking_uri = os.environ.get("MLFLOW_TRACKING_URI", "")
     if urlparse(tracking_uri).scheme != "https":
         raise ValueError("The workflow requires a shared HTTPS MLFLOW_TRACKING_URI.")
@@ -50,26 +51,40 @@ def train_from_b2(artifact: Path, trainer_digest: str, commit: str):
     manifest_digest = sha256_hex(manifest_bytes)
     identity = sha256_hex(f"{ratings_uri}:{manifest_digest}:{trainer_digest}".encode())
     tracking = MlflowClient(tracking_uri=tracking_uri)
-    experiment = tracking.get_experiment_by_name(load_params()["mlflow"]["experiment_name"])
-    if experiment and tracking.search_runs(
-        [experiment.experiment_id],
-        f"tags.training_input = '{identity}' AND attributes.status = 'FINISHED'",
-        max_results=1,
-    ):
-        print(f"Training already completed for {ratings_uri} with this trainer version.")
-        return
+    experiment_name = load_params()["mlflow"]["experiment_name"]
+    run_filter = f"tags.training_input = '{identity}' AND attributes.status = 'FINISHED'"
 
-    train_and_save(
-        ratings_uri,
-        artifact,
-        expected_sha256=ratings["sha256"],
-        run_tags={
-            "training_input": identity,
-            "dataset_uri": ratings_uri,
-            "dataset_sha256": ratings["sha256"],
-            "dataset_manifest_sha256": manifest_digest,
-            "trainer_commit": commit,
-        },
+    def matching_runs():
+        experiment = tracking.get_experiment_by_name(experiment_name)
+        if experiment is None:
+            return []
+        return tracking.search_runs([experiment.experiment_id], run_filter, max_results=1)
+
+    existing = matching_runs()
+    if existing:
+        print(f"Training already completed for {ratings_uri} with this trainer version.")
+    else:
+        train_and_save(
+            ratings_uri,
+            artifact,
+            expected_sha256=ratings["sha256"],
+            run_tags={
+                "training_input": identity,
+                "dataset_uri": ratings_uri,
+                "dataset_sha256": ratings["sha256"],
+                "dataset_manifest_sha256": manifest_digest,
+                "trainer_commit": commit,
+            },
+        )
+        existing = matching_runs()
+        if not existing:
+            raise RuntimeError("Finished training run missing from shared MLflow")
+    monitor_run(
+        tracking,
+        existing[0],
+        lambda: download(storage, settings.bucket, ratings_key),
+        ratings["sha256"],
+        monitor_digest,
     )
 
 
@@ -78,5 +93,6 @@ if __name__ == "__main__":
     parser.add_argument("--artifact", type=Path, required=True)
     parser.add_argument("--trainer-digest", required=True)
     parser.add_argument("--commit", required=True)
+    parser.add_argument("--monitor-digest", required=True)
     args = parser.parse_args()
-    train_from_b2(args.artifact, args.trainer_digest, args.commit)
+    train_from_b2(args.artifact, args.trainer_digest, args.commit, args.monitor_digest)

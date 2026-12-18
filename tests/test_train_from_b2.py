@@ -49,15 +49,18 @@ def test_trains_only_without_matching_finished_run(monkeypatch, tmp_path):
     ]
     monkeypatch.setattr(train_from_b2, "make_client", Mock(return_value=client))
     tracking = Mock()
-    tracking.search_runs.side_effect = [[], [Mock()]]
+    tracking.search_runs.side_effect = [[], [Mock()], [Mock()]]
     monkeypatch.setattr(train_from_b2, "MlflowClient", Mock(return_value=tracking))
+    monitor = Mock()
+    monkeypatch.setattr(train_from_b2, "monitor_run", monitor)
     trainer = Mock()
     monkeypatch.setattr(train_from_b2, "train_and_save", trainer)
 
     artifact = tmp_path / "model.joblib"
-    train_from_b2.train_from_b2(artifact, "digest", "commit")
-    train_from_b2.train_from_b2(artifact, "digest", "commit")
+    train_from_b2.train_from_b2(artifact, "digest", "commit", "revision")
+    train_from_b2.train_from_b2(artifact, "digest", "commit", "revision")
 
+    assert monitor.call_count == 2
     trainer.assert_called_once()
     assert trainer.call_args.args == (f"s3://test/{ratings_key}", artifact)
     assert trainer.call_args.kwargs["expected_sha256"] == "a" * 64
