@@ -1,0 +1,11 @@
+# B2 and MLflow hold the durable inputs and completion records for this stage.
+stages:
+  train:
+    wdir: ../..
+    always_changed: true
+    cmd: >-
+      python -m src.models.train_from_b2
+      --artifact "$RUNNER_TEMP/movielens-v1.joblib"
+      --trainer-digest "$TRAINER_DIGEST"
+      --monitor-digest "$MONITOR_DIGEST"
+      --commit "$GITHUB_SHA"

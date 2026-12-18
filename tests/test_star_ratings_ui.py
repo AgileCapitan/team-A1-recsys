@@ -203,7 +203,12 @@ def test_dashboard_passes_user_rating_and_persists_or_updates_star_trigger(monke
         12: {"title": "Three (1996)", "rating": 5},
     }
 
+    caption = Mock()
+    monkeypatch.setattr(app_main.st, "caption", caption)
     app_main.render_dashboard(client, ["Action"], ratings)
+    caption.assert_any_call(
+        "The more movies you rate—whether good or bad—the better your recommendations become."
+    )
 
     cards = {
         card["movie_id"]: card for card in captured["onboarding_recommendation_grid"]["movies"]

@@ -995,6 +995,9 @@ def render_dashboard(
     ratings: dict[int, dict[str, Any]],
 ) -> None:
     st.title("Your recommendations")
+    st.caption(
+        "The more movies you rate—whether good or bad—the better your recommendations become."
+    )
 
     saved_region = st.session_state.get(STREAMING_REGION_KEY, DEFAULT_REGION)
     if saved_region not in SUPPORTED_REGIONS:
