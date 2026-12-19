@@ -26,6 +26,8 @@ try:
         get_api_client,
         remove_from_watchlist,
         render_auth_gate,
+        render_sidebar_account,
+        render_sidebar_brand,
         save_genres,
         save_rating,
         save_streaming_preferences,
@@ -47,6 +49,8 @@ except ModuleNotFoundError:  # When launched directly from app/
         get_api_client,
         remove_from_watchlist,
         render_auth_gate,
+        render_sidebar_account,
+        render_sidebar_brand,
         save_genres,
         save_rating,
         save_streaming_preferences,
@@ -80,170 +84,138 @@ SCORING_EXPLANATIONS = {
 
 PAGE_STYLE = """
 <style>
-[data-testid="stSidebar"],
-[data-testid="stSidebarCollapsedControl"] {
-    display: none;
+@import url('https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;500;600&display=swap');
+.stApp,
+.stApp p,
+.stApp li,
+.stApp label,
+.stApp input,
+.stApp button,
+.stApp h1,
+.stApp h2,
+.stApp h3 {
+    font-family: 'IBM Plex Sans', system-ui, -apple-system, sans-serif;
 }
 .stApp {
-    background: #111217;
-    color: #f7f3eb;
+    background: #0b0d14;
+    color: #eef0f5;
 }
 .block-container {
-    max-width: 1380px;
-    padding-top: 3.75rem;
-    padding-bottom: 3.5rem;
+    max-width: 1280px;
+    padding-top: 3.5rem;
+    padding-bottom: 3rem;
 }
 header[data-testid="stHeader"] {
-    background: rgba(17, 18, 23, 0.82);
+    background: rgba(11, 13, 20, 0.85);
     backdrop-filter: blur(8px);
 }
-
-/* Primary & secondary buttons */
-button[kind="primary"],
-button[data-testid="stBaseButton-primary"],
-button[data-testid="stBaseButton-primaryFormSubmit"],
-[data-testid="stFormSubmitButton"] button[kind="primary"] {
-    background: linear-gradient(135deg, #e8ad60, #d49442);
-    color: #141318 !important;
-    border: 1px solid #e8ad60;
-    font-weight: 700;
-    border-radius: 0.65rem;
+/* Productive 248px Dark Ink App Sidebar (Option 3: Screening Room) */
+[data-testid="stSidebar"] {
+    background: #07080d;
+    border-right: 1px solid rgba(238, 240, 245, 0.08);
+    min-width: 248px;
+    max-width: 248px;
 }
-button[kind="primary"] *,
-button[data-testid="stBaseButton-primary"] *,
-button[data-testid="stBaseButton-primaryFormSubmit"] *,
-[data-testid="stFormSubmitButton"] button[kind="primary"] * {
-    color: #141318 !important;
-    font-weight: 700;
+[data-testid="stSidebar"] > div:first-child {
+    padding: 1.25rem 1rem;
 }
-button[kind="primary"]:hover,
-button[data-testid="stBaseButton-primary"]:hover,
-button[data-testid="stBaseButton-primaryFormSubmit"]:hover,
-[data-testid="stFormSubmitButton"] button[kind="primary"]:hover {
-    background: linear-gradient(135deg, #f0bc75, #dfa14f);
-    border-color: #f0bc75;
-    color: #141318 !important;
-}
-button[kind="secondary"] {
-    background: rgba(255, 255, 255, 0.04);
-    border: 1px solid rgba(255, 255, 255, 0.14);
-    color: #f2ece2;
-    border-radius: 0.65rem;
-}
-button[kind="secondary"]:hover {
-    border-color: rgba(232, 173, 96, 0.55);
-    color: #fbf6ed;
-}
-
-/* Elevated card borders & metrics */
-[data-testid="stVerticalBlockBorderWrapper"] {
-    background: #181a21;
-    border: 1px solid rgba(255, 255, 255, 0.08) !important;
-    border-radius: 0.95rem !important;
-}
-[data-testid="stMetric"] {
-    background: #181a21;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-left: 3px solid #e8ad60;
-    border-radius: 0.85rem;
-    padding: 0.9rem 1.05rem;
-    min-height: 5.2rem;
-}
-[data-testid="stMetricLabel"] {
-    color: #a6a096;
-}
-[data-testid="stMetricValue"] {
-    font-size: 1.45rem;
-    color: #fbf6ed;
-}
-[data-testid="stMetricValue"] > div {
-    white-space: normal;
-    overflow-wrap: anywhere;
-}
-
-/* Editorial Top Bar */
-.st-key-editorial_topbar {
-    padding: 0.25rem 0 0.85rem;
-    margin-bottom: 0.85rem;
-    border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-}
-.editorial-brand {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.65rem;
-}
-.editorial-brand-mark {
-    width: 2rem;
-    height: 2rem;
-    border-radius: 0.55rem;
-    background: linear-gradient(135deg, #e8ad60, #b5782d);
-    color: #141318;
-    display: inline-grid;
-    place-items: center;
-    font-family: system-ui, -apple-system, sans-serif;
-    font-weight: 800;
-    font-size: 0.95rem;
+.brand-glyph {
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+    border: 1.5px solid #4e9af1;
+    display: inline-block;
+    position: relative;
     flex-shrink: 0;
+    box-sizing: border-box;
 }
-.editorial-brand-name {
-    font: 600 1.2rem/1 Georgia, serif;
-    color: #fbf6ed;
-    letter-spacing: -0.02em;
+.brand-glyph::before {
+    content: "";
+    position: absolute;
+    inset: 2px 3px;
+    border-left: 1.5px solid #4e9af1;
+    border-right: 1.5px solid #4e9af1;
 }
-.editorial-user-pill {
+.sidebar-brand {
     display: flex;
     align-items: center;
-    justify-content: flex-end;
-    gap: 0.55rem;
-    color: #c8c1b6;
-    font-size: 0.86rem;
+    gap: 10px;
+    padding: 4px 8px 16px;
+    border-bottom: 1px solid rgba(238, 240, 245, 0.08);
+    margin-bottom: 16px;
+    font-size: 15px;
+    font-weight: 500;
+    color: #eef0f5;
 }
-.editorial-user-pill strong {
-    color: #fbf6ed;
+.sidebar-section-label {
+    font-size: 12px;
+    line-height: 16px;
+    font-weight: 400;
+    color: #7a8296;
+    padding: 16px 8px 6px;
+    margin: 0;
 }
-.editorial-avatar {
-    width: 1.9rem;
-    height: 1.9rem;
-    border-radius: 999px;
-    background: linear-gradient(135deg, #2a2d3a, #1d1f29);
-    border: 1px solid rgba(232, 173, 96, 0.4);
-    color: #e8ad60;
-    display: inline-grid;
-    place-items: center;
-    font-size: 0.78rem;
-    font-weight: 700;
+.st-key-sidebar_account {
+    margin-top: 24px;
+    padding-top: 16px;
+    border-top: 1px solid rgba(238, 240, 245, 0.08);
 }
-
-/* Centered pill navigation */
+.sidebar-user {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+    padding: 0 4px 10px;
+}
+.sidebar-user-label {
+    font-size: 12px;
+    color: #7a8296;
+}
+.sidebar-user-name {
+    font-size: 13px;
+    font-weight: 500;
+    color: #eef0f5;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* Vertical sidebar navigation rows (34px height, 4px gap) */
 .st-key-film_navigation [role="radiogroup"] {
     display: flex;
-    flex-wrap: wrap;
-    gap: 0.3rem;
-    padding: 0.3rem;
-    width: fit-content;
-    margin: 0 auto 1.15rem;
-    border-radius: 0.85rem;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    background: #181a21;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: transparent;
 }
 .st-key-film_navigation [role="radiogroup"] label {
     margin: 0;
-    border-radius: 0.6rem;
-    padding: 0.45rem 0.95rem;
-    color: #c8c1b6;
-    font-weight: 500;
-    transition: background 0.14s ease, color 0.14s ease;
+    width: 100%;
+    min-height: 34px;
+    border-radius: 8px;
+    padding: 6px 10px;
+    color: #a3a9b8;
+    font-size: 14px;
+    font-weight: 400;
+    display: flex;
+    align-items: center;
+    transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .st-key-film_navigation [role="radiogroup"] label:hover {
-    color: #fbf6ed;
+    background: #11141c;
+    color: #eef0f5;
 }
 .st-key-film_navigation [role="radiogroup"] label:has(input:checked) {
-    background: #f5efe4;
-    color: #18171c;
-    font-weight: 650;
+    background: #1a1e28;
+    color: #eef0f5;
+    font-weight: 500;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 .st-key-film_navigation [role="radiogroup"] label:focus-within {
-    outline: 2px solid #e8ad60;
+    outline: 2px solid #4e9af1;
+    outline-offset: 1px;
 }
 .st-key-film_navigation [role="radiogroup"] label > div:first-child {
     display: none !important;
@@ -251,363 +223,423 @@ button[kind="secondary"]:hover {
 .st-key-film_navigation [role="radiogroup"] label p {
     margin: 0;
     color: inherit;
+    font-size: 14px;
 }
 .st-key-film_navigation [role="radiogroup"] label:has(input:checked) p {
-    color: #18171c !important;
-    font-weight: 650;
+    color: #eef0f5 !important;
+    font-weight: 500;
 }
-
-/* Section banners & filter bar */
+/* Primary (off-white on dark) & secondary (raised hairline) buttons */
+button[kind="primary"],
+button[data-testid="stBaseButton-primary"],
+button[data-testid="stBaseButton-primaryFormSubmit"],
+[data-testid="stFormSubmitButton"] button[kind="primary"] {
+    background: #eef0f5;
+    color: #0b0d14 !important;
+    border: 1px solid #eef0f5;
+    font-weight: 500;
+    border-radius: 8px;
+    transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), transform 120ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+button[kind="primary"] *,
+button[data-testid="stBaseButton-primary"] *,
+button[data-testid="stBaseButton-primaryFormSubmit"] *,
+[data-testid="stFormSubmitButton"] button[kind="primary"] * {
+    color: #0b0d14 !important;
+    font-weight: 500;
+}
+button[kind="primary"]:hover,
+button[data-testid="stBaseButton-primary"]:hover,
+button[data-testid="stBaseButton-primaryFormSubmit"]:hover,
+[data-testid="stFormSubmitButton"] button[kind="primary"]:hover {
+    background: #ffffff;
+    border-color: #ffffff;
+    color: #0b0d14 !important;
+}
+button[kind="secondary"],
+button[data-testid="stBaseButton-secondary"] {
+    background: #1a1e28;
+    border: 1px solid rgba(238, 240, 245, 0.1);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    color: #eef0f5;
+    border-radius: 8px;
+}
+button[kind="secondary"]:hover,
+button[data-testid="stBaseButton-secondary"]:hover {
+    background: #222736;
+    border-color: rgba(238, 240, 245, 0.2);
+    color: #eef0f5;
+}
+/* Quiet card surfaces & numeric stat cards */
+[data-testid="stVerticalBlockBorderWrapper"] {
+    background: #11141c;
+    border: 1px solid rgba(238, 240, 245, 0.08) !important;
+    border-radius: 12px !important;
+}
+[data-testid="stMetric"] {
+    background: #11141c;
+    border: 1px solid rgba(238, 240, 245, 0.08);
+    border-radius: 12px;
+    padding: 16px 20px;
+    min-height: 84px;
+}
+[data-testid="stMetricLabel"] {
+    color: #7a8296;
+    font-size: 13px;
+}
+[data-testid="stMetricValue"] {
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 28px;
+    font-weight: 500;
+    color: #eef0f5;
+}
+[data-testid="stMetricValue"] > div {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+/* Quiet page headers — zero radial washes */
+.page-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 8px;
+}
+.page-head h1 {
+    font-size: 26px;
+    font-weight: 500;
+    line-height: 1.18;
+    letter-spacing: -0.015em;
+    color: #eef0f5;
+    margin: 0;
+    padding: 0;
+}
 .taste-header {
-    background:
-        radial-gradient(ellipse at 90% 10%, rgba(232, 173, 96, 0.2), transparent 58%),
-        linear-gradient(115deg, #181a21 0%, #14151b 100%);
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    color: #fbf6ed;
-    border-radius: 1.1rem;
-    padding: clamp(1.35rem, 3.2vw, 2.3rem);
-    margin-bottom: 1rem;
+    background: #11141c;
+    border: 1px solid rgba(238, 240, 245, 0.08);
+    color: #eef0f5;
+    border-radius: 14px;
+    padding: 20px 24px;
+    margin-bottom: 16px;
 }
 .taste-header h1 {
-    font: 600 clamp(1.9rem, 4vw, 3rem)/1.07 Georgia, serif;
-    color: inherit;
-    margin: 0 0 0.45rem;
+    font-size: 28px;
+    font-weight: 500;
+    line-height: 1.15;
+    letter-spacing: -0.015em;
+    color: #eef0f5;
+    margin: 0 0 6px;
     padding: 0;
-    letter-spacing: -0.035em;
 }
 .taste-header p {
-    color: #c9c2b8;
+    color: #a3a9b8;
     margin: 0;
-    font-size: 0.95rem;
+    font-size: 14px;
+    line-height: 20px;
 }
-.st-key-editorial_filter_bar {
-    margin-bottom: 1.15rem;
-}
-
-/* Split-Screen Login & Welcome */
-.st-key-auth_card {
-    background: #171820;
-    border: 1px solid rgba(255, 255, 255, 0.09);
-    border-radius: 1.25rem;
-    padding: 1.85rem 2rem 1.4rem;
-    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
-}
-.auth-brand {
+/* Unslopped Login 1 — Grounded Dark Ink Card + Un-tilted Poster Strip */
+.login-topbar {
     display: flex;
     align-items: center;
-    gap: 0.7rem;
-    margin-bottom: 0.65rem;
+    justify-content: space-between;
+    padding: 0 0 16px;
+    margin-bottom: 24px;
+    border-bottom: 1px solid rgba(238, 240, 245, 0.08);
 }
-.auth-brand h1 {
-    font: 600 1.65rem/1.1 Georgia, serif;
-    color: #fbf6ed;
-    margin: 0;
+.login-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 16px;
+    font-weight: 500;
+    color: #eef0f5;
+}
+.login-meta {
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-size: 12px;
+    color: #7a8296;
+}
+.st-key-auth_card {
+    background: #11141c;
+    border: 1px solid rgba(238, 240, 245, 0.08);
+    border-radius: 14px;
+    padding: 28px;
+}
+.auth-heading {
+    font-size: 24px;
+    font-weight: 500;
+    line-height: 1.2;
+    letter-spacing: -0.015em;
+    color: #eef0f5;
+    margin: 0 0 8px;
     padding: 0;
-    letter-spacing: -0.025em;
 }
 .auth-tagline {
-    color: #a9a398;
-    font-size: 0.9rem;
+    color: #a3a9b8;
+    font-size: 14px;
     line-height: 1.5;
-    margin: 0 0 0.95rem;
+    margin: 0 0 16px;
 }
-.auth-footnote {
-    text-align: center;
-    font-size: 0.76rem;
-    color: #847f77;
-    margin: 0.75rem 0 0;
-}
-.auth-showcase {
-    position: relative;
-    min-height: 540px;
-    border-radius: 1.25rem;
-    overflow: hidden;
-    background: #0c0d12;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    display: flex;
-    align-items: flex-end;
-}
-.auth-mosaic {
-    position: absolute;
-    inset: -24px;
+.auth-facts {
     display: grid;
     grid-template-columns: repeat(3, 1fr);
     gap: 12px;
-    transform: rotate(-6deg) scale(1.1);
-    opacity: 0.5;
+    margin-top: 20px;
+    padding-top: 16px;
+    border-top: 1px solid rgba(238, 240, 245, 0.08);
 }
-.auth-mosaic-tile {
+.auth-facts strong {
+    display: block;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
+    font-size: 14px;
+    font-weight: 500;
+    color: #4e9af1;
+    margin-bottom: 2px;
+}
+.auth-facts span {
+    display: block;
+    font-size: 12px;
+    color: #7a8296;
+}
+.login-poster-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 12px;
+    margin-top: 20px;
+}
+.login-poster-tile {
     aspect-ratio: 2 / 3;
-    border-radius: 0.7rem;
+    border-radius: 8px;
     overflow: hidden;
-    background: linear-gradient(140deg, hsl(var(--h) 30% 24%), #14151c);
+    background: #11141c;
+    border: 1px solid rgba(238, 240, 245, 0.08);
 }
-.auth-mosaic-tile img {
+.login-poster-tile img {
     width: 100%;
     height: 100%;
     object-fit: cover;
     display: block;
 }
-.auth-showcase-scrim {
-    position: absolute;
-    inset: 0;
-    background:
-        linear-gradient(90deg, rgba(17, 18, 23, 0.85) 0%, rgba(17, 18, 23, 0.35) 45%, rgba(17, 18, 23, 0.22) 100%),
-        linear-gradient(180deg, rgba(17, 18, 23, 0.35) 0%, transparent 35%, rgba(17, 18, 23, 0.92) 100%);
-}
-.auth-showcase-content {
-    position: relative;
-    z-index: 2;
-    width: 100%;
-    padding: 1.75rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.75rem;
-}
-.auth-pill {
-    display: flex;
-    align-items: center;
-    gap: 0.8rem;
-    background: rgba(20, 22, 30, 0.82);
-    backdrop-filter: blur(12px);
-    border: 1px solid rgba(255, 255, 255, 0.13);
-    border-radius: 0.85rem;
-    padding: 0.78rem 1rem;
-    box-shadow: 0 10px 26px rgba(0, 0, 0, 0.4);
-}
-.auth-pill-icon {
-    width: 2.1rem;
-    height: 2.1rem;
-    border-radius: 0.55rem;
-    background: rgba(232, 173, 96, 0.18);
-    color: #e8ad60;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    line-height: 1;
-    font-weight: 700;
-    font-size: 0.95rem;
-    flex-shrink: 0;
-}
-.auth-pill strong {
-    display: block;
-    font-size: 0.88rem;
-    color: #fbf6ed;
-    line-height: 1.3;
-}
-.auth-pill span {
-    display: block;
-    font-size: 0.76rem;
-    color: #b8b2a6;
-    line-height: 1.35;
-}
-
 /* Diary & Watchlist cards */
 .diary-cover {
     width: min(100%, 88px);
     aspect-ratio: 2 / 3;
-    border-radius: 0.5rem;
+    border-radius: 6px;
     overflow: hidden;
-    border: 1px solid rgba(255, 255, 255, 0.1);
-    background: repeating-radial-gradient(ellipse at 100% 0%,
-        transparent 0 9px, #ffffff20 10px 11px, transparent 12px 19px),
-        linear-gradient(140deg, hsl(var(--h) 30% 34%), #191820);
+    border: 1px solid rgba(238, 240, 245, 0.08);
+    background: #1a1e28;
 }
 .diary-cover img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .diary-title {
-    font-size: 1.1rem;
+    font-size: 16px;
+    font-weight: 500;
     line-height: 1.3;
     min-height: 2.6em;
     margin: 0;
-    color: #fbf6ed;
+    color: #eef0f5;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
     overflow: hidden;
 }
-
-/* Taste Profile Bento (My Ratings) */
+/* Unslopped Taste Profile (My Ratings) — varied widths, sentence case, single accent */
 .taste-grid {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-    gap: 1rem;
-    margin: 1rem 0 1.5rem;
+    grid-template-columns: 1.35fr 1fr 1fr;
+    gap: 16px;
+    margin: 16px 0 24px;
 }
 .taste-card {
-    background: #181a21;
-    border: 1px solid rgba(255, 255, 255, 0.08);
-    border-radius: 0.95rem;
-    padding: 1.15rem 1.25rem;
+    background: #11141c;
+    border: 1px solid rgba(238, 240, 245, 0.08);
+    border-radius: 12px;
+    padding: 20px;
     display: flex;
     flex-direction: column;
-    gap: 0.8rem;
+    gap: 12px;
 }
-.taste-card-eyebrow {
-    color: #e8ad60;
-    font-size: 0.7rem;
-    font-weight: 750;
-    text-transform: uppercase;
-    letter-spacing: 0.14em;
+.taste-card-title {
+    color: #eef0f5;
+    font-size: 14px;
+    font-weight: 500;
+    line-height: 20px;
     margin: 0;
 }
 .taste-card-sub {
-    color: #9e9990;
-    font-size: 0.78rem;
-    margin: -0.45rem 0 0;
+    color: #7a8296;
+    font-size: 12.5px;
+    margin: -8px 0 0;
 }
 .hist-bars {
     display: grid;
     grid-template-columns: repeat(5, 1fr);
-    gap: 0.55rem;
+    gap: 10px;
     align-items: end;
-    height: 190px;
-    padding-top: 0.75rem;
+    height: 184px;
+    padding-top: 8px;
     margin: auto 0;
 }
 .hist-col {
     display: flex;
     flex-direction: column;
     align-items: center;
-    gap: 0.35rem;
+    gap: 6px;
     height: 100%;
     justify-content: flex-end;
 }
 .hist-count {
-    font-size: 0.75rem;
-    color: #c8c1b6;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-size: 12px;
+    color: #a3a9b8;
     font-variant-numeric: tabular-nums;
 }
 .hist-track {
     width: 100%;
-    height: 132px;
+    height: 128px;
     display: flex;
     align-items: flex-end;
-    background: rgba(255, 255, 255, 0.04);
-    border-radius: 0.45rem;
+    background: #0b0d14;
+    border: 1px solid rgba(238, 240, 245, 0.06);
+    border-radius: 6px;
     overflow: hidden;
     padding: 3px;
 }
 .hist-fill {
     width: 100%;
-    border-radius: 0.35rem;
-    background: linear-gradient(180deg, #f1c078 0%, #c88937 100%);
+    border-radius: 4px;
+    background: #252c3d;
     min-height: 4px;
 }
+.hist-fill.is-lead {
+    background: #4e9af1;
+}
 .hist-fill.is-empty {
-    background: rgba(255, 255, 255, 0.07);
+    background: rgba(238, 240, 245, 0.05);
     min-height: 3px;
 }
 .hist-label {
-    font-size: 0.75rem;
-    color: #e8ad60;
-    font-weight: 650;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    font-size: 12px;
+    color: #7a8296;
 }
 .affinity-list {
     display: flex;
     flex-direction: column;
-    gap: 0.65rem;
+    gap: 12px;
 }
 .affinity-row {
     display: flex;
     flex-direction: column;
-    gap: 0.28rem;
+    gap: 4px;
 }
 .affinity-head {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    gap: 0.5rem;
-    font-size: 0.84rem;
+    gap: 8px;
+    font-size: 13px;
 }
 .affinity-name {
-    color: #fbf6ed;
-    font-weight: 600;
+    color: #eef0f5;
+    font-weight: 500;
 }
 .affinity-stat {
-    color: #c8c1b6;
-    font-size: 0.76rem;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    color: #7a8296;
+    font-size: 12px;
     font-variant-numeric: tabular-nums;
 }
 .affinity-stat strong {
-    color: #e8ad60;
+    color: #a3a9b8;
+    font-weight: 500;
+}
+.affinity-row.is-lead .affinity-stat strong {
+    color: #4e9af1;
 }
 .affinity-track {
     width: 100%;
-    height: 7px;
-    background: rgba(255, 255, 255, 0.07);
-    border-radius: 999px;
+    height: 6px;
+    background: #1a1e28;
+    border-radius: 4px;
     overflow: hidden;
 }
 .affinity-fill {
     height: 100%;
-    border-radius: 999px;
-    background: linear-gradient(90deg, #c88937, #f1c078);
+    border-radius: 4px;
+    background: #333c52;
+}
+.affinity-row.is-lead .affinity-fill {
+    background: #4e9af1;
 }
 .credit-list {
     display: flex;
     flex-direction: column;
-    gap: 0.45rem;
+    gap: 6px;
 }
 .credit-item {
     display: flex;
     justify-content: space-between;
     align-items: baseline;
-    gap: 0.5rem;
-    font-size: 0.83rem;
-    padding: 0.35rem 0.55rem;
-    border-radius: 0.5rem;
-    background: rgba(255, 255, 255, 0.03);
-    border: 1px solid rgba(255, 255, 255, 0.05);
+    gap: 8px;
+    font-size: 13px;
+    padding: 6px 10px;
+    border-radius: 6px;
+    background: #0b0d14;
+    border: 1px solid rgba(238, 240, 245, 0.06);
 }
 .credit-name {
-    color: #fbf6ed;
-    font-weight: 550;
+    color: #eef0f5;
+    font-weight: 400;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
 }
 .credit-stat {
-    color: #c8c1b6;
-    font-size: 0.74rem;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    color: #7a8296;
+    font-size: 12px;
     white-space: nowrap;
     font-variant-numeric: tabular-nums;
 }
 .credit-stat strong {
-    color: #e8ad60;
+    color: #4e9af1;
+    font-weight: 500;
 }
 .cast-pills {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.4rem;
+    gap: 6px;
 }
 .cast-pill {
     display: inline-flex;
     align-items: center;
-    gap: 0.3rem;
-    padding: 0.24rem 0.6rem;
-    border-radius: 999px;
-    font-size: 0.74rem;
-    color: #e4ddd2;
-    background: rgba(255, 255, 255, 0.05);
-    border: 1px solid rgba(255, 255, 255, 0.1);
+    gap: 6px;
+    padding: 3px 8px;
+    border-radius: 6px;
+    font-size: 12px;
+    color: #a3a9b8;
+    background: #1a1e28;
+    border: 1px solid rgba(238, 240, 245, 0.08);
 }
 .cast-pill strong {
-    color: #e8ad60;
+    font-family: 'IBM Plex Mono', ui-monospace, monospace;
+    color: #eef0f5;
+    font-weight: 500;
 }
 .taste-empty {
-    color: #9e9990;
-    font-size: 0.82rem;
+    color: #7a8296;
+    font-size: 13px;
     line-height: 1.45;
     margin: 0;
 }
-
 /* Shared Footer */
 .st-key-editorial_footer {
-    margin-top: 2.5rem;
-    padding-top: 1.1rem;
-    border-top: 1px solid rgba(255, 255, 255, 0.08);
+    margin-top: 32px;
+    padding-top: 16px;
+    border-top: 1px solid rgba(238, 240, 245, 0.08);
 }
-
 @media(min-width: 641px) {
     [class*="st-key-diary_entry_"] [data-testid="stCaptionContainer"] { min-height: 3.3em; }
 }
@@ -615,10 +647,9 @@ button[kind="secondary"]:hover {
     .taste-grid { grid-template-columns: 1fr; }
 }
 @media(max-width: 768px) {
-    .block-container { padding-top: 3.6rem; }
-    .editorial-user-pill { justify-content: flex-start; }
-    .auth-showcase { min-height: 310px; }
-    .st-key-auth_card { padding: 1.25rem; }
+    .block-container { padding-top: 3.4rem; }
+    .st-key-auth_card { padding: 20px; }
+    .login-poster-strip { gap: 8px; }
 }
 </style>
 """
@@ -1488,6 +1519,7 @@ def render_dashboard(
     genres: list[str],
     ratings: dict[int, dict[str, Any]],
 ) -> None:
+    st.html('<div class="page-head"><h1>Recommendations</h1></div>')
     st.caption(
         "The more movies you rate—whether good or bad—the better your recommendations become."
     )
@@ -1498,11 +1530,6 @@ def render_dashboard(
     saved_providers = list(st.session_state.get(STREAMING_PROVIDERS_KEY, []))
 
     if len(ratings) < MIN_RATINGS:
-        st.html(
-            '<header class="taste-header"><h1>Your recommendations</h1>'
-            "<p>Rate a few films you know to unlock personalized picks tailored to your taste.</p>"
-            "</header>"
-        )
         st.info(f"Rate {MIN_RATINGS - len(ratings)} more to get your first recommendations.")
         st.button(
             "Rate movies",
@@ -1538,20 +1565,20 @@ def render_dashboard(
         dict.fromkeys([*region_providers, *st.session_state.get(PROVIDERS_INPUT_KEY, [])])
     )
 
-    with st.container(border=True, key="editorial_filter_bar"):
-        region_col, services_col = st.columns([1, 3.5], vertical_alignment="bottom")
-        selected_region = region_col.selectbox(
+    with st.sidebar:
+        st.html('<p class="sidebar-section-label">Streaming filter</p>')
+        selected_region = st.selectbox(
             "Region",
             options=list(SUPPORTED_REGIONS),
             key=REGION_INPUT_KEY,
             help="Show streaming availability and filter subscriptions for this country.",
         )
         selected_providers = list(
-            services_col.multiselect(
+            st.multiselect(
                 "My streaming services",
                 options=provider_options,
                 key=PROVIDERS_INPUT_KEY,
-                placeholder="All services (no filter)",
+                placeholder="All services",
                 help="Filter recommendations to movies currently streamable on your subscriptions.",
             )
         )
@@ -1886,7 +1913,12 @@ def render_taste_profile(
     for star in range(1, 6):
         count = dist[star]
         pct = round((count / max_count) * 100) if max_count > 0 else 0
-        fill_cls = "hist-fill" if count > 0 else "hist-fill is-empty"
+        if count == 0:
+            fill_cls = "hist-fill is-empty"
+        elif count == max_count:
+            fill_cls = "hist-fill is-lead"
+        else:
+            fill_cls = "hist-fill"
         height_style = f"height:{max(pct, 8)}%" if count > 0 else "height:4%"
         hist_cols.append(
             f'<div class="hist-col">'
@@ -1899,14 +1931,15 @@ def render_taste_profile(
     top_genres = stats["top_genres"]
     if top_genres:
         genre_rows = []
-        for item in top_genres:
+        for idx, item in enumerate(top_genres):
             width_pct = min(100, max(10, round((item["avg_rating"] / 5.0) * 100)))
             film_word = "film" if item["count"] == 1 else "films"
+            row_cls = "affinity-row is-lead" if idx == 0 else "affinity-row"
             genre_rows.append(
-                f'<div class="affinity-row">'
+                f'<div class="{row_cls}">'
                 f'<div class="affinity-head">'
                 f'<span class="affinity-name">{escape(item["name"])}</span>'
-                f'<span class="affinity-stat"><strong>{item["avg_rating"]:.1f}★</strong> · '
+                f'<span class="affinity-stat"><strong>{item["avg_rating"]:.1f}</strong> · '
                 f"{item['count']} {film_word}</span>"
                 f"</div>"
                 f'<div class="affinity-track">'
@@ -1918,8 +1951,7 @@ def render_taste_profile(
     elif genres:
         pills = "".join(f'<span class="cast-pill">{escape(g)}</span>' for g in genres[:6])
         genres_body = (
-            '<p class="taste-empty">Selected onboarding genres:</p>'
-            f'<div class="cast-pills">{pills}</div>'
+            f'<p class="taste-empty">Selected genres</p><div class="cast-pills">{pills}</div>'
         )
     else:
         genres_body = '<p class="taste-empty">Rate more movies to see your top-rated genres.</p>'
@@ -1933,7 +1965,7 @@ def render_taste_profile(
             director_rows.append(
                 f'<div class="credit-item">'
                 f'<span class="credit-name">{escape(item["name"])}</span>'
-                f'<span class="credit-stat"><strong>{item["avg_rating"]:.1f}★</strong> · '
+                f'<span class="credit-stat"><strong>{item["avg_rating"]:.1f}</strong> · '
                 f"{item['count']} {film_word}</span>"
                 f"</div>"
             )
@@ -1945,11 +1977,11 @@ def render_taste_profile(
 
     if top_cast:
         cast_html = (
-            '<p class="taste-card-eyebrow" style="margin-top:.3rem">Recurring Cast</p>'
+            '<p class="taste-card-title" style="margin-top:4px">Recurring cast</p>'
             '<div class="cast-pills">'
             + "".join(
                 f'<span class="cast-pill">{escape(item["name"])} '
-                f"<strong>{item['avg_rating']:.1f}★</strong></span>"
+                f"<strong>{item['avg_rating']:.1f}</strong></span>"
                 for item in top_cast
             )
             + "</div>"
@@ -1962,18 +1994,18 @@ def render_taste_profile(
         f"""
         <section class="taste-grid" aria-label="Your taste profile">
           <div class="taste-card">
-            <p class="taste-card-eyebrow">Rating Distribution</p>
-            <p class="taste-card-sub">How your {len(ratings)} saved ratings spread from 1★ to 5★</p>
+            <p class="taste-card-title">Rating distribution</p>
+            <p class="taste-card-sub">Spread across your {len(ratings)} saved ratings</p>
             <div class="hist-bars">{"".join(hist_cols)}</div>
           </div>
           <div class="taste-card">
-            <p class="taste-card-eyebrow">Top Genres</p>
-            <p class="taste-card-sub">Ranked by your actual ratings &amp; consistency</p>
+            <p class="taste-card-title">Top genres</p>
+            <p class="taste-card-sub">Ranked by average rating and film count</p>
             {genres_body}
           </div>
           <div class="taste-card">
-            <p class="taste-card-eyebrow">Favorite Directors</p>
-            <p class="taste-card-sub">Filmmakers &amp; cast you rate highest</p>
+            <p class="taste-card-title">Favorite directors</p>
+            <p class="taste-card-sub">Filmmakers and cast you rate highest</p>
             {directors_html}
             {cast_html}
           </div>
@@ -2088,11 +2120,11 @@ def main() -> None:
     st.set_page_config(
         page_title="Movie Recommender",
         layout="wide",
-        initial_sidebar_state="collapsed",
+        initial_sidebar_state="expanded",
     )
     st.markdown(PAGE_STYLE, unsafe_allow_html=True)
 
-    if not render_auth_gate():
+    if not render_auth_gate(show_account=False):
         render_footer_credits()
         return
 
@@ -2116,18 +2148,23 @@ def main() -> None:
 
     def _format_nav(option: str) -> str:
         if option == "Watchlist" and watchlist:
-            return f"Watchlist ({len(watchlist)})"
+            return f"Watchlist · {len(watchlist)}"
+        if option == "My Ratings" and ratings:
+            return f"My Ratings · {len(ratings)}"
         return option
 
-    with st.container(key="film_navigation"):
-        page = st.radio(
-            "Navigate",
-            PAGES,
-            key=PAGE_KEY,
-            horizontal=True,
-            label_visibility="collapsed",
-            format_func=_format_nav,
-        )
+    with st.sidebar:
+        render_sidebar_brand()
+        st.html('<p class="sidebar-section-label">Library</p>')
+        with st.container(key="film_navigation"):
+            page = st.radio(
+                "Navigate",
+                PAGES,
+                key=PAGE_KEY,
+                horizontal=False,
+                label_visibility="collapsed",
+                format_func=_format_nav,
+            )
 
     if page == "Rate Movies":
         render_onboarding(client, genres, ratings)
@@ -2137,6 +2174,9 @@ def main() -> None:
         render_watchlist(client, ratings, watchlist)
     else:
         render_my_ratings(genres, ratings, client=client)
+
+    with st.sidebar:
+        render_sidebar_account()
 
     render_footer_credits()
 

@@ -21,7 +21,13 @@ STREAMING_PROVIDERS_KEY = "onboarding_streaming_providers"
 AUTH_KEY = "auth_username"
 AUTH_TOKEN_KEY = "auth_token"
 
+FILM_ICON_MARK = '<span class="brand-glyph" aria-hidden="true"></span>'
+
 _LOGIN_MOSAIC_FALLBACK_IDS = (
+    "tt1856101",
+    "tt2543164",
+    "tt0816692",
+    "tt6751668",
     "tt0111161",
     "tt0068646",
     "tt0468569",
@@ -30,10 +36,6 @@ _LOGIN_MOSAIC_FALLBACK_IDS = (
     "tt0167260",
     "tt0137523",
     "tt0109830",
-    "tt0120737",
-    "tt0080684",
-    "tt0099685",
-    "tt0102926",
 )
 
 
@@ -70,48 +72,21 @@ def _login_mosaic_posters() -> list[tuple[str, str]]:
     return posters[:12]
 
 
-def _render_login_showcase_panel() -> None:
+def _render_login_poster_strip() -> None:
     tiles = []
-    for index, (url, title) in enumerate(_login_mosaic_posters()):
-        hue = (index * 47 + 24) % 360
+    for index, (url, title) in enumerate(_login_mosaic_posters()[:4]):
+        hue = (index * 47 + 210) % 360
         safe_url = escape(url, quote=True)
         safe_title = escape(title, quote=True)
         tiles.append(
-            f'<div class="auth-mosaic-tile" style="--h:{hue}">'
+            f'<div class="login-poster-tile" style="--h:{hue}">'
             f'<img src="{safe_url}" alt="{safe_title}" loading="lazy" '
             f"onerror=\"this.style.display='none'\" />"
             f"</div>"
         )
     st.html(
-        f"""
-        <section class="auth-showcase" aria-label="Movie Recommender highlights">
-          <div class="auth-mosaic" aria-hidden="true">{"".join(tiles)}</div>
-          <div class="auth-showcase-scrim" aria-hidden="true"></div>
-          <div class="auth-showcase-content">
-            <div class="auth-pill">
-              <div class="auth-pill-icon" aria-hidden="true">★</div>
-              <div>
-                <strong>Personalized Predicted Ratings</strong>
-                <span>Matrix factorization scores calibrated to your 1–5 star diary</span>
-              </div>
-            </div>
-            <div class="auth-pill">
-              <div class="auth-pill-icon" aria-hidden="true">▶</div>
-              <div>
-                <strong>Filter by Your Streaming Subscriptions</strong>
-                <span>See what is streaming on Netflix, Prime Video, Disney+ &amp; more</span>
-              </div>
-            </div>
-            <div class="auth-pill">
-              <div class="auth-pill-icon" aria-hidden="true">✓</div>
-              <div>
-                <strong>Save to Watchlist in One Click</strong>
-                <span>Keep track of movies to watch next across desktop and mobile</span>
-              </div>
-            </div>
-          </div>
-        </section>
-        """
+        f'<div class="login-poster-strip" aria-label="Featured catalog titles">'
+        f"{''.join(tiles)}</div>"
     )
 
 
@@ -310,54 +285,73 @@ def _apply_auth_response(response: dict[str, Any]) -> None:
     )
 
 
-def render_auth_gate(client: RecommenderAPIClient | None = None) -> bool:
+def render_sidebar_brand() -> None:
+    st.html(f'<div class="sidebar-brand">{FILM_ICON_MARK}<span>Movie Recommender</span></div>')
+
+
+def render_sidebar_account() -> None:
+    username = st.session_state.get(AUTH_KEY)
+    if not username:
+        return
+    safe_user = escape(str(username))
+    with st.container(key="sidebar_account"):
+        st.html(
+            f'<div class="sidebar-user">'
+            f'<span class="sidebar-user-label">Signed in</span>'
+            f'<span class="sidebar-user-name">{safe_user}</span>'
+            f"</div>"
+        )
+        st.button("Log out", on_click=sign_out, use_container_width=True)
+
+
+def render_auth_gate(
+    client: RecommenderAPIClient | None = None,
+    *,
+    show_account: bool = True,
+) -> bool:
     username = st.session_state.get(AUTH_KEY)
     token = st.session_state.get(AUTH_TOKEN_KEY)
     if username and token:
-        safe_user = escape(str(username))
-        initial = escape(str(username).strip()[:1].upper() or "U")
-        with st.container(key="editorial_topbar"):
-            brand_col, user_col, logout_col = st.columns([5, 3, 1.3], vertical_alignment="center")
-            brand_col.html(
-                '<div class="editorial-brand">'
-                '<span class="editorial-brand-mark" aria-hidden="true">M</span>'
-                '<span class="editorial-brand-name">Movie Recommender</span>'
-                "</div>"
-            )
-            user_col.html(
-                '<div class="editorial-user-pill">'
-                f'<span class="editorial-avatar" aria-hidden="true">{initial}</span>'
-                f"<span>Signed in as <strong>{safe_user}</strong></span>"
-                "</div>"
-            )
-            with logout_col:
-                st.button("Log out", on_click=sign_out, use_container_width=True)
+        if show_account:
+            with st.sidebar:
+                render_sidebar_brand()
+                render_sidebar_account()
         return True
 
-    api = client or get_api_client(token="")
-    left_col, right_col = st.columns([5, 6], gap="large", vertical_alignment="center")
+    # Hide empty sidebar strictly on the unauthenticated login view.
+    st.markdown(
+        "<style>"
+        '[data-testid="stSidebar"], [data-testid="stSidebarCollapsedControl"] '
+        "{ display: none !important; }"
+        "</style>",
+        unsafe_allow_html=True,
+    )
 
-    with left_col:
+    api = client or get_api_client(token="")
+    st.html(
+        f'<header class="login-topbar">'
+        f'<div class="login-brand">{FILM_ICON_MARK}<span>Movie Recommender</span></div>'
+        f'<span class="login-meta">Film diary &amp; recommendations</span>'
+        f"</header>"
+    )
+
+    _, center_col, _ = st.columns([1.2, 2.2, 1.2])
+    with center_col:
         with st.container(key="auth_card"):
             st.html(
-                """
-                <div class="auth-brand">
-                  <span class="editorial-brand-mark" aria-hidden="true">M</span>
-                  <h1>Movie Recommender</h1>
-                </div>
-                <p class="auth-tagline">
-                  Personal film picks tailored to your ratings — complete with live streaming
-                  availability and your personal watchlist.
-                </p>
-                """
+                '<h1 class="auth-heading">Sign in to your film diary</h1>'
+                '<p class="auth-tagline">'
+                "Rate films you know to calibrate predictions and filter picks to your "
+                "streaming subscriptions."
+                "</p>"
             )
             login_tab, register_tab = st.tabs(["Log in", "Create account"])
 
             with login_tab:
                 with st.form("auth_login"):
-                    login_name = st.text_input("Username", placeholder="Enter your username")
+                    login_name = st.text_input("Username", placeholder="Enter username")
                     login_password = st.text_input(
-                        "Password", type="password", placeholder="Enter your password"
+                        "Password", type="password", placeholder="Enter password"
                     )
                     submitted = st.form_submit_button(
                         "Log in", type="primary", use_container_width=True
@@ -386,7 +380,7 @@ def render_auth_gate(client: RecommenderAPIClient | None = None) -> bool:
                         "Choose a password", type="password", placeholder="At least 12 characters"
                     )
                     confirmation = st.text_input(
-                        "Confirm password", type="password", placeholder="Repeat your password"
+                        "Confirm password", type="password", placeholder="Repeat password"
                     )
                     submitted = st.form_submit_button(
                         "Create account", type="primary", use_container_width=True
@@ -413,9 +407,16 @@ def render_auth_gate(client: RecommenderAPIClient | None = None) -> bool:
                         else:
                             _apply_auth_response(response)
 
-            st.html('<p class="auth-footnote">Powered by MovieLens · TMDB · JustWatch</p>')
+            st.html(
+                """
+                <div class="auth-facts">
+                  <div><strong>4,700+</strong><span>Catalog titles</span></div>
+                  <div><strong>1–5</strong><span>Predicted scores</span></div>
+                  <div><strong>7 regions</strong><span>Streaming filter</span></div>
+                </div>
+                """
+            )
 
-    with right_col:
-        _render_login_showcase_panel()
+        _render_login_poster_strip()
 
     return False

@@ -6,11 +6,12 @@ const STAR_VALUES = [1, 2, 3, 4, 5];
 function StarIcon({ filled }) {
   return (
     <svg viewBox="0 0 24 24" aria-hidden="true">
-      <path
-        d="M12 2.4l2.92 5.92 6.53.95-4.72 4.6 1.11 6.5L12 17.3l-5.84 3.07 1.11-6.5-4.72-4.6 6.53-.95L12 2.4z"
+      <polygon
+        points="12 2 15.09 8.26 22 9.27 17 14.14 18.18 21.02 12 17.77 5.82 21.02 7 14.14 2 9.27 8.91 8.26 12 2"
         fill={filled ? "currentColor" : "none"}
         stroke="currentColor"
-        strokeWidth="1.75"
+        strokeWidth="1.5"
+        strokeLinecap="round"
         strokeLinejoin="round"
       />
     </svg>
@@ -19,12 +20,12 @@ function StarIcon({ filled }) {
 
 function BookmarkIcon({ filled }) {
   return (
-    <svg width="14" height="14" viewBox="0 0 24 24" aria-hidden="true">
+    <svg width="15" height="15" viewBox="0 0 24 24" aria-hidden="true">
       <path
-        d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"
+        d="m19 21-7-4-7 4V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v16z"
         fill={filled ? "currentColor" : "none"}
         stroke="currentColor"
-        strokeWidth="2"
+        strokeWidth="1.5"
         strokeLinecap="round"
         strokeLinejoin="round"
       />
@@ -32,14 +33,38 @@ function BookmarkIcon({ filled }) {
   );
 }
 
-function providerClass(name) {
-  const lower = String(name || "").toLowerCase();
-  if (lower.includes("netflix")) return "provider-pill provider-netflix";
-  if (lower.includes("prime") || lower.includes("amazon")) return "provider-pill provider-prime";
-  if (lower.includes("disney")) return "provider-pill provider-disney";
-  if (lower.includes("apple")) return "provider-pill provider-apple";
-  if (lower.includes("mubi")) return "provider-pill provider-mubi";
-  return "provider-pill provider-default";
+function ChevronIcon({ direction }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <polyline
+        points={direction === "left" ? "15 18 9 12 15 6" : "9 18 15 12 9 6"}
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function CloseIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M18 6 6 18M6 6l12 12"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function formatIndex(rank) {
+  const num = Number(rank);
+  if (!Number.isFinite(num) || num < 1) return "#00";
+  return `#${String(Math.trunc(num)).padStart(2, "0")}`;
 }
 
 function extractStreaming(movie) {
@@ -137,7 +162,7 @@ export function StarRating({
       ? `Your rating · ${currentRating} / 5`
       : compact
         ? ""
-        : "Rate now";
+        : "Rate this film";
 
   return (
     <div className="card-rating">
@@ -273,8 +298,8 @@ function MovieDetailModal({ movie, onClose, onRate, onToggleWatchlist }) {
   const scoreValue = movie.votes != null ? movie.average : movie.score;
   const scoreLabel =
     movie.votes != null
-      ? `★ ${scoreValue.toFixed(2)} / 5 Audience (${movie.votes.toLocaleString()} votes)`
-      : `★ ${scoreValue.toFixed(2)} / 5 Predicted`;
+      ? `${scoreValue.toFixed(2)} / 5.00 audience (${movie.votes.toLocaleString()} votes)`
+      : `${scoreValue.toFixed(2)} / 5.00 predicted`;
   const metaParts = [
     year,
     ...(movie.genres || []),
@@ -292,7 +317,6 @@ function MovieDetailModal({ movie, onClose, onRate, onToggleWatchlist }) {
     >
       <div
         className="modal-card"
-        style={{ "--hue": (movie.movie_id * 47) % 360 }}
         onClick={(event) => event.stopPropagation()}
       >
         <button
@@ -301,7 +325,7 @@ function MovieDetailModal({ movie, onClose, onRate, onToggleWatchlist }) {
           aria-label="Close movie details"
           onClick={onClose}
         >
-          ✕
+          <CloseIcon />
         </button>
         <div className="modal-body">
           <div className="modal-poster">
@@ -318,10 +342,9 @@ function MovieDetailModal({ movie, onClose, onRate, onToggleWatchlist }) {
             )}
           </div>
           <div className="modal-info">
-            <div className="eyebrow-row">
-              <span className="eyebrow">Rank #{movie.rank}</span>
-              <span className="score-chip">{scoreLabel}</span>
-            </div>
+            <span className="feature-kicker">
+              {formatIndex(movie.rank)} · {scoreLabel}
+            </span>
             <h3>{stripYearSuffix(movie.title)}</h3>
             {metaParts.length > 0 && <p className="hero-meta">{metaParts.join(" · ")}</p>}
             {overview && <p className="modal-overview">{overview}</p>}
@@ -347,34 +370,35 @@ function MovieDetailModal({ movie, onClose, onRate, onToggleWatchlist }) {
               <div className="modal-section">
                 <div className="modal-section-title">Where to watch</div>
                 {streamProviders.length > 0 && (
-                  <div className="modal-pills">
+                  <div className="modal-meta-list">
                     <strong>Stream:</strong>
                     {streamProviders.slice(0, 6).map((name) => (
-                      <span key={name} className={providerClass(name)}>
+                      <span key={name} className="modal-tag">
+                        <span className="service-dot" aria-hidden="true" />
                         {name}
                       </span>
                     ))}
                   </div>
                 )}
                 {rentBuyProviders.length > 0 && (
-                  <div className="modal-pills">
-                    <strong>Rent / Buy:</strong>
+                  <div className="modal-meta-list">
+                    <strong>Rent or buy:</strong>
                     {rentBuyProviders.slice(0, 5).map((name) => (
-                      <span key={name} className="pill-ghost">
+                      <span key={name} className="modal-tag">
                         {name}
                       </span>
                     ))}
                   </div>
                 )}
                 {watchLink && (
-                  <div className="modal-pills">
+                  <div className="modal-meta-list">
                     <a
                       href={watchLink}
                       target="_blank"
                       rel="noopener noreferrer"
-                      className="pill-ghost"
+                      className="ledger-link"
                     >
-                      Watch options ↗
+                      Watch options on TMDB
                     </a>
                   </div>
                 )}
@@ -409,15 +433,13 @@ function MovieDetailModal({ movie, onClose, onRate, onToggleWatchlist }) {
                     onToggleWatchlist={onToggleWatchlist}
                   />
                 )}
-              <div className="hero-rate-pill">
-                <StarRating
-                  movieId={movie.movie_id}
-                  title={movie.title}
-                  userRating={movie.user_rating}
-                  canRate={movie.can_rate}
-                  onRate={onRate}
-                />
-              </div>
+              <StarRating
+                movieId={movie.movie_id}
+                title={movie.title}
+                userRating={movie.user_rating}
+                canRate={movie.can_rate}
+                onRate={onRate}
+              />
             </div>
           </div>
         </div>
@@ -451,16 +473,19 @@ export function MovieCard({
   if (featured) {
     const heroMeta = [
       year,
-      ...(movie.genres || []).slice(0, 3),
+      (movie.genres || []).slice(0, 3).join(", ") || null,
       movie.runtime_minutes ? `${movie.runtime_minutes} min` : null,
       directors.length > 0 ? `Dir. ${directors.join(", ")}` : null,
     ].filter(Boolean);
+    const streamingText =
+      streamProviders.length > 0
+        ? streamProviders.slice(0, 3).join(", ")
+        : rentBuyProviders.length > 0
+          ? `Rent: ${rentBuyProviders.slice(0, 2).join(", ")}`
+          : "Not listed";
 
     return (
-      <article
-        className="movie-card feature"
-        style={{ "--hue": (movie.movie_id * 47) % 360 }}
-      >
+      <article className="movie-card feature">
         <div className="movie-art">
           <button
             type="button"
@@ -482,46 +507,12 @@ export function MovieCard({
             )}
           </button>
         </div>
+
         <div className="movie-details">
-          <div className="eyebrow-row">
-            <p className="eyebrow">Featured recommendation</p>
-            <span className="score-chip">
-              ★ {scoreValue.toFixed(2)} / 5 Predicted
-            </span>
-          </div>
+          <span className="feature-kicker">{formatIndex(movie.rank)} · Featured pick</span>
           <h3>{cleanTitle}</h3>
           {heroMeta.length > 0 && <p className="hero-meta">{heroMeta.join(" · ")}</p>}
           {overview && <p className="movie-overview">{overview}</p>}
-          <div className="hero-pills">
-            {streamProviders.slice(0, 3).map((name, idx) => (
-              <span key={name} className={providerClass(name)}>
-                {idx === 0 ? `Stream: ${name}` : name}
-              </span>
-            ))}
-            {streamProviders.length === 0 &&
-              rentBuyProviders.slice(0, 2).map((name, idx) => (
-                <span key={name} className="pill-ghost">
-                  {idx === 0 ? `Rent/Buy: ${name}` : name}
-                </span>
-              ))}
-            <button
-              type="button"
-              className="pill-ghost"
-              onClick={() => onInspect?.(movie)}
-            >
-              Why this pick? ▾
-            </button>
-            {watchLink && (
-              <a
-                href={watchLink}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="pill-ghost"
-              >
-                Watch options ↗
-              </a>
-            )}
-          </div>
           <div className="hero-actions">
             {canWatchlist && (
               <WatchlistToggle
@@ -531,22 +522,45 @@ export function MovieCard({
                 onToggleWatchlist={onToggleWatchlist}
               />
             )}
-            <div className="hero-rate-pill">
-              <StarRating
-                movieId={movie.movie_id}
-                title={movie.title}
-                userRating={movie.user_rating}
-                canRate={movie.can_rate}
-                onRate={onRate}
-              />
-            </div>
             <button
               type="button"
-              className="btn-outline"
+              className="btn-secondary"
               onClick={() => onInspect?.(movie)}
             >
-              Full cast &amp; details
+              Why this pick
             </button>
+          </div>
+        </div>
+
+        <div className="hero-ledger">
+          <div className="ledger-row">
+            <span className="ledger-label">Predicted score</span>
+            <span className="ledger-score">{scoreValue.toFixed(2)}</span>
+          </div>
+          <div className="ledger-row">
+            <span className="ledger-label">Streaming</span>
+            <span className="ledger-val">{streamingText}</span>
+            {watchLink && (
+              <a
+                href={watchLink}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="ledger-link"
+              >
+                Watch options
+              </a>
+            )}
+          </div>
+          <div className="ledger-row">
+            <span className="ledger-label">Quick rate</span>
+            <StarRating
+              movieId={movie.movie_id}
+              title={movie.title}
+              userRating={movie.user_rating}
+              canRate={movie.can_rate}
+              onRate={onRate}
+              compact
+            />
           </div>
         </div>
       </article>
@@ -557,10 +571,7 @@ export function MovieCard({
   const primaryStream = streamProviders[0] || null;
 
   return (
-    <article
-      className="movie-card"
-      style={{ "--hue": (movie.movie_id * 47) % 360 }}
-    >
+    <article className="movie-card">
       <div className="movie-art">
         <button
           type="button"
@@ -580,30 +591,32 @@ export function MovieCard({
               <span>{cleanTitle}</span>
             </div>
           )}
-          <div className="movie-art-vignette" aria-hidden="true" />
         </button>
-        <span className="movie-rank" aria-label={`Rank ${movie.rank}`}>
-          #{movie.rank} · <strong>{scoreValue.toFixed(1)}★</strong>
-        </span>
-        {canWatchlist && (
-          <WatchlistToggle
-            movieId={movie.movie_id}
-            title={movie.title}
-            inWatchlist={movie.in_watchlist}
-            onToggleWatchlist={onToggleWatchlist}
-            compact
-          />
-        )}
       </div>
       <div className="movie-details">
+        <div className="card-index-row">
+          <span className="card-index-stamp" aria-label={`Rank ${movie.rank}`}>
+            {formatIndex(movie.rank)} · {scoreValue.toFixed(2)}
+          </span>
+          {canWatchlist && (
+            <WatchlistToggle
+              movieId={movie.movie_id}
+              title={movie.title}
+              inWatchlist={movie.in_watchlist}
+              onToggleWatchlist={onToggleWatchlist}
+              compact
+            />
+          )}
+        </div>
         <h3 title={movie.title}>{cleanTitle}</h3>
         <div className="card-subrow">
           <span className="card-subtext" title={subParts.join(" · ") || "Film"}>
             {subParts.join(" · ") || "Film"}
           </span>
           {primaryStream && (
-            <span className={providerClass(primaryStream)} title={primaryStream}>
-              {primaryStream}
+            <span className="card-stream-quiet" title={primaryStream}>
+              <span className="service-dot" aria-hidden="true" />
+              <span className="card-stream-label">{primaryStream}</span>
             </span>
           )}
         </div>
@@ -618,10 +631,10 @@ export function MovieCard({
             <button
               type="button"
               className="details-link"
-              aria-label={`Open details for ${movie.title}`}
+              aria-label={`Inspect ${movie.title}`}
               onClick={() => onInspect?.(movie)}
             >
-              Details ›
+              Inspect
             </button>
           }
         />
@@ -689,7 +702,7 @@ export function Shelf({
               aria-label="Previous movies"
               onClick={() => scroll(-1)}
             >
-              ‹
+              <ChevronIcon direction="left" />
             </button>
             <button
               type="button"
@@ -697,14 +710,14 @@ export function Shelf({
               aria-label="Next movies"
               onClick={() => scroll(1)}
             >
-              ›
+              <ChevronIcon direction="right" />
             </button>
           </div>
         )}
       </header>
       <div
         className="rail"
-        style={{ "--columns": Math.min(5, movies.length) }}
+        style={{ "--columns": Math.min(4, movies.length) }}
         ref={rail}
         tabIndex={0}
         aria-label={title}
@@ -775,7 +788,7 @@ function GridApp({ data, onRate, onToggleWatchlist }) {
       />
       <Shelf
         title="More for you"
-        description="Click any poster or Details › for full cast, synopsis, and streaming options."
+        description="Select any poster or Inspect for credits, synopsis, and streaming options"
         movies={others}
         onRate={onRate}
         onToggleWatchlist={onToggleWatchlist}
