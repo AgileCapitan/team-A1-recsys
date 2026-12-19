@@ -31,24 +31,28 @@ class _FastAPISessionAdapter:
         )
 
 
-def test_streamlit_config_uses_editorial_cinema_theme_tokens():
+def test_streamlit_config_uses_screening_room_dark_ink_tokens():
     config = tomllib.loads((ROOT / ".streamlit" / "config.toml").read_text(encoding="utf-8"))
     theme = config["theme"]
     assert theme["base"] == "dark"
-    assert theme["primaryColor"] == "#e8ad60"
-    assert theme["backgroundColor"] == "#111217"
-    assert theme["secondaryBackgroundColor"] == "#181a21"
-    assert theme["textColor"] == "#f7f3eb"
+    assert theme["primaryColor"] == "#4e9af1"
+    assert theme["backgroundColor"] == "#0b0d14"
+    assert theme["secondaryBackgroundColor"] == "#07080d"
+    assert theme["textColor"] == "#eef0f5"
 
 
-def test_editorial_grid_jsx_and_css_redesign_contracts():
+def test_screening_room_grid_jsx_and_css_unslop_contracts():
     jsx = (GRID_DIR / "grid.jsx").read_text(encoding="utf-8")
     css = (GRID_DIR / "grid.css").read_text(encoding="utf-8")
 
-    # Provider pills & floating corner bookmark icon
-    assert "provider-netflix" in css
-    assert "provider-prime" in css
-    assert "provider-disney" in css
+    # Screening Room archival hero ledger & quiet streaming dot (no rainbow pills or radial glows)
+    assert "radial-gradient" not in css
+    assert "provider-netflix" not in css
+    assert "text-transform:uppercase" not in css
+    assert ".hero-ledger" in css
+    assert ".card-index-stamp" in css
+    assert ".card-stream-quiet" in css
+    assert ".service-dot" in css
     assert ".watchlist-icon" in css
     assert "BookmarkIcon" in jsx
 
@@ -56,17 +60,17 @@ def test_editorial_grid_jsx_and_css_redesign_contracts():
     assert "MovieDetailModal" in jsx
     assert 'role="dialog"' in jsx
     assert 'aria-modal="true"' in jsx
-    assert "Details ›" in jsx
-    assert "Full cast &amp; details" in jsx
+    assert "Inspect" in jsx
+    assert "Why this pick" in jsx
     assert "Why this movie?" in jsx
     assert ".modal-backdrop" in css
     assert ".modal-card" in css
 
-    # Zero-jitter star hover & long provider pill truncation guards
+    # Zero-jitter star hover & long streaming label truncation guards
     assert "{captionText && <span" not in jsx
     assert "star-caption is-empty" in jsx
     assert ".star-caption.is-empty" in css
-    assert ".card-subrow .provider-pill" in css
+    assert ".card-stream-label" in css
     assert "text-overflow:ellipsis" in css
 
 
@@ -113,7 +117,7 @@ def test_split_screen_login_and_footer_credits_render_cleanly(tmp_path, monkeypa
         assert any("JustWatch" in md.value for md in at.markdown)
         assert any("not endorsed or certified by TMDB" in md.value for md in at.markdown)
 
-        # Registering transitions to the authenticated Editorial Top Bar with Log out.
+        # Registering transitions to the authenticated Screening Room sidebar with Log out.
         at.text_input[2].input("cinephile")
         at.text_input[3].input("super-secure-passphrase")
         at.text_input[4].input("super-secure-passphrase")
@@ -121,18 +125,20 @@ def test_split_screen_login_and_footer_credits_render_cleanly(tmp_path, monkeypa
 
         assert not at.exception
         assert at.session_state[onboarding_auth.AUTH_KEY] == "cinephile"
-        assert any(btn.label == "Log out" for btn in at.button)
-        assert not at.sidebar.button
+        assert any(btn.label == "Log out" for btn in at.sidebar.button)
     finally:
         app.dependency_overrides.clear()
 
 
-def test_main_page_style_hides_empty_sidebar_and_removes_teal_metric_clash():
+def test_main_page_style_enforces_unslop_dark_ink_shell():
     assert "#0f766e" not in app_main.PAGE_STYLE
     assert "#55394b" not in app_main.PAGE_STYLE
-    assert "border-left: 3px solid #e8ad60" in app_main.PAGE_STYLE
-    assert '[data-testid="stSidebar"]' in app_main.PAGE_STYLE
-    assert ".taste-grid" in app_main.PAGE_STYLE
+    assert "radial-gradient" not in app_main.PAGE_STYLE
+    assert "text-transform: uppercase" not in app_main.PAGE_STYLE
+    assert "background: #0b0d14;" in app_main.PAGE_STYLE
+    assert "background: #07080d;" in app_main.PAGE_STYLE
+    assert "grid-template-columns: 1.35fr 1fr 1fr;" in app_main.PAGE_STYLE
+    assert ".hist-fill.is-lead" in app_main.PAGE_STYLE
 
 
 def test_build_taste_profile_stats_computes_distribution_genres_directors_and_cast():
@@ -188,6 +194,7 @@ def test_dashboard_omits_recommendation_count_slider_and_taste_profile(monkeypat
     subheaders: list[str] = []
     slider_mock = Mock(side_effect=AssertionError("slider should not be called"))
 
+    monkeypatch.setattr(app_main.st, "sidebar", Mock(__enter__=Mock(), __exit__=Mock()))
     monkeypatch.setattr(app_main.st, "slider", slider_mock)
     monkeypatch.setattr(app_main.st, "subheader", subheaders.append)
     monkeypatch.setattr(
