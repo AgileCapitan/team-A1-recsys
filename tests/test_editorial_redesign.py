@@ -316,6 +316,9 @@ def test_sidebar_toggle_css_is_always_visible_on_left_and_collapses_cleanly():
     assert "justify-content: flex-start !important;" in style
     assert '[data-testid="stSidebarHeader"] [data-testid="stLogoSpacer"]' in style
     assert "visibility: visible !important;" in style
+    assert '.st-key-film_navigation [data-testid="stRadio"]' in style
+    assert "align-items: stretch !important;" in style
+    assert "min-width: 100% !important;" in style
 
 
 def test_unified_five_column_grid_jsx_and_css_contracts():

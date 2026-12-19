@@ -224,28 +224,39 @@ header[data-testid="stHeader"] {
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-/* Vertical sidebar navigation rows (34px height, 4px gap) */
+/* Vertical sidebar navigation rows (equal full-width buttons, 36px height, 4px gap) */
+.st-key-film_navigation,
+.st-key-film_navigation > div,
+.st-key-film_navigation [data-testid="stRadio"] {
+    width: 100% !important;
+    align-items: stretch !important;
+}
 .st-key-film_navigation [role="radiogroup"] {
-    display: flex;
-    flex-direction: column;
+    display: flex !important;
+    flex-direction: column !important;
+    align-items: stretch !important;
     gap: 4px;
-    width: 100%;
+    width: 100% !important;
     padding: 0;
     margin: 0;
     border: 0;
     background: transparent;
 }
 .st-key-film_navigation [role="radiogroup"] label {
-    margin: 0;
-    width: 100%;
-    min-height: 34px;
+    margin: 0 !important;
+    width: 100% !important;
+    min-width: 100% !important;
+    max-width: 100% !important;
+    box-sizing: border-box !important;
+    height: 36px;
+    min-height: 36px;
     border-radius: 8px;
-    padding: 6px 10px;
+    padding: 6px 10px !important;
     color: #a3a9b8;
     font-size: 14px;
     font-weight: 400;
-    display: flex;
-    align-items: center;
+    display: flex !important;
+    align-items: center !important;
     transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
 .st-key-film_navigation [role="radiogroup"] label:hover {
