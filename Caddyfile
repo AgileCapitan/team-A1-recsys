@@ -1,5 +1,12 @@
+{
+	servers {
+		protocols h1 h2
+	}
+}
+
 {$MLFLOW_HOST} {
-	encode zstd gzip
+	header Alt-Svc "clear"
+	encode gzip
 
 	@mlflow path /mlflow /mlflow/* /api/2.0/mlflow-artifacts* /ajax-api/2.0/mlflow-artifacts*
 	handle @mlflow {
