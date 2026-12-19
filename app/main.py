@@ -113,11 +113,56 @@ header[data-testid="stHeader"] {
 [data-testid="stSidebar"] {
     background: #07080d;
     border-right: 1px solid rgba(238, 240, 245, 0.08);
+}
+[data-testid="stSidebar"][data-collapsed="false"],
+[data-testid="stSidebar"][aria-expanded="true"] {
     min-width: 248px;
     max-width: 248px;
 }
+[data-testid="stSidebar"][data-collapsed="true"],
+[data-testid="stSidebar"][aria-expanded="false"] {
+    min-width: 0 !important;
+    max-width: 0 !important;
+    width: 0 !important;
+    border-right: 0 !important;
+    overflow: hidden !important;
+}
 [data-testid="stSidebar"] > div:first-child {
-    padding: 1.25rem 1rem;
+    padding: 0.75rem 1rem 1.25rem;
+}
+[data-testid="stSidebarHeader"] {
+    display: flex !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    padding: 0.25rem 0 0.5rem !important;
+    height: auto !important;
+    min-height: 0 !important;
+}
+[data-testid="stSidebarHeader"] [data-testid="stLogoSpacer"] {
+    display: none !important;
+}
+[data-testid="stSidebarCollapseButton"] {
+    visibility: visible !important;
+    opacity: 1 !important;
+    margin-left: 0 !important;
+    display: flex !important;
+}
+[data-testid="stSidebarCollapseButton"] button,
+[data-testid="stExpandSidebarButton"] button {
+    background: #11141c !important;
+    border: 1px solid rgba(238, 240, 245, 0.12) !important;
+    border-radius: 8px !important;
+    color: #eef0f5 !important;
+    width: 32px !important;
+    height: 32px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+}
+[data-testid="stSidebarCollapseButton"] button:hover,
+[data-testid="stExpandSidebarButton"] button:hover {
+    background: #1a1e28 !important;
+    border-color: rgba(238, 240, 245, 0.24) !important;
 }
 .brand-glyph {
     width: 16px;
@@ -1075,8 +1120,68 @@ def render_catalog_search(
         st.info(f"No movies matched “{clean_query}”.")
         return
 
-    st.caption(f"Showing {len(matches)} {'match' if len(matches) == 1 else 'matches'}")
+    active_region = (
+        st.session_state.get(REGION_INPUT_KEY)
+        or st.session_state.get(STREAMING_REGION_KEY)
+        or DEFAULT_REGION
+    )
+    if active_region not in SUPPORTED_REGIONS:
+        active_region = DEFAULT_REGION
+
+    match_word = "match" if len(matches) == 1 else "matches"
     watchlist = st.session_state.get(WATCHLIST_KEY, {})
+    component = load_recommendation_grid()
+    if component is not None:
+        cards = []
+        movies_by_id: dict[int, dict[str, Any]] = {}
+        for rank, movie in enumerate(matches, start=1):
+            movie_id = int(movie["movie_id"])
+            movies_by_id[movie_id] = movie
+            saved_rating = int(ratings[movie_id]["rating"]) if movie_id in ratings else None
+            cards.append(
+                _build_unified_grid_card(
+                    movie,
+                    rank=rank,
+                    client=client,
+                    user_rating=saved_rating,
+                    in_watchlist=movie_id in watchlist,
+                    stamp_label=(
+                        f"Rated · {saved_rating}/5" if saved_rating is not None else f"#{rank:02d}"
+                    ),
+                    stamp_accent=saved_rating is not None,
+                )
+            )
+        result = _mount_recommendation_grid(
+            component,
+            key=f"catalog_search_grid:{clean_query.casefold()}",
+            data={
+                "layout": "grid",
+                "columns": 5,
+                "description": f"Showing {len(matches)} {match_word} · Click any poster to Inspect",
+                "movies": cards,
+            },
+        )
+        if _handle_grid_watchlist_event(
+            getattr(result, "watchlist", None),
+            movies_by_id,
+            watchlist,
+            region=active_region,
+            client=client,
+        ):
+            st.rerun()
+        event = getattr(result, "rating", None)
+        if isinstance(event, dict):
+            mid, value = event.get("movie_id"), event.get("rating")
+            if type(mid) is int and type(value) is int and 1 <= value <= 5:
+                movie = movies_by_id.get(mid)
+                if movie and save_or_update_card_rating(
+                    mid, movie["title"], value, ratings, client=client
+                ):
+                    st.session_state.pop(PENDING_RATING_KEY, None)
+                    st.rerun()
+        return
+
+    st.caption(f"Showing {len(matches)} {match_word}")
     for movie in matches:
         movie_id = int(movie["movie_id"])
         search_rating_key = f"onboarding_search_rating:{movie_id}"
@@ -1380,6 +1485,50 @@ def community_metadata(
     }
 
 
+def _build_unified_grid_card(
+    movie: dict[str, Any],
+    *,
+    rank: int,
+    client: RecommenderAPIClient | None = None,
+    user_rating: int | None = None,
+    in_watchlist: bool = False,
+    can_watchlist: bool = True,
+    can_delete: bool = False,
+    stamp_label: str | None = None,
+    stamp_accent: bool = False,
+    rating_hint: str = "",
+    predicted_rating: float | None = None,
+) -> dict[str, Any]:
+    movie_id = int(movie["movie_id"])
+    poster = _resolve_card_poster(client, movie_id, movie) if client is not None else None
+    card: dict[str, Any] = {
+        "movie_id": movie_id,
+        "rank": rank,
+        "title": str(movie["title"]),
+        "genres": list(movie.get("genres") or []),
+        "release_year": movie.get("release_year"),
+        "directors": list(movie.get("directors") or []),
+        "cast": list(movie.get("cast") or []),
+        "runtime_minutes": movie.get("runtime_minutes"),
+        "overview": movie.get("overview"),
+        "watch_providers": movie.get("watch_providers"),
+        "is_new_release": bool(movie.get("is_new_release", False)),
+        "poster": poster,
+        "alternate_poster": alternate_poster(movie),
+        "user_rating": user_rating,
+        "can_rate": True,
+        "in_watchlist": in_watchlist,
+        "can_watchlist": can_watchlist,
+        "can_delete": can_delete,
+        "stamp_label": stamp_label,
+        "stamp_accent": stamp_accent,
+        "rating_hint": rating_hint,
+    }
+    if predicted_rating is not None:
+        card["predicted_rating"] = float(predicted_rating)
+    return card
+
+
 def _mount_recommendation_grid(component, *, key: str, data: dict[str, Any]):
     try:
         return component(
@@ -1387,13 +1536,22 @@ def _mount_recommendation_grid(component, *, key: str, data: dict[str, Any]):
             data=data,
             on_rating_change=lambda: None,
             on_watchlist_change=lambda: None,
+            on_delete_rating_change=lambda: None,
         )
     except TypeError:
-        return component(
-            key=key,
-            data=data,
-            on_rating_change=lambda: None,
-        )
+        try:
+            return component(
+                key=key,
+                data=data,
+                on_rating_change=lambda: None,
+                on_watchlist_change=lambda: None,
+            )
+        except TypeError:
+            return component(
+                key=key,
+                data=data,
+                on_rating_change=lambda: None,
+            )
 
 
 def _handle_grid_watchlist_event(
@@ -1767,6 +1925,68 @@ def render_watchlist(
         return
 
     st.metric("Saved to watch", len(items))
+    component = load_recommendation_grid()
+    if component is not None:
+        cards = []
+        items_by_id: dict[int, dict[str, Any]] = {}
+        for rank, item in enumerate(items, start=1):
+            movie_id = int(item["movie_id"])
+            items_by_id[movie_id] = item
+            cards.append(
+                _build_unified_grid_card(
+                    item,
+                    rank=rank,
+                    client=client,
+                    user_rating=None,
+                    in_watchlist=True,
+                    can_watchlist=True,
+                    stamp_label=f"#{rank:02d} · Saved",
+                    rating_hint="Rate when watched",
+                )
+            )
+        result = _mount_recommendation_grid(
+            component,
+            key="watchlist_grid",
+            data={
+                "layout": "grid",
+                "columns": 5,
+                "title": "Up next",
+                "description": (
+                    "Click bookmark to remove · Click stars once watched · "
+                    "Click poster for streaming & credits"
+                ),
+                "movies": cards,
+            },
+        )
+        if _handle_grid_watchlist_event(
+            getattr(result, "watchlist", None),
+            items_by_id,
+            st.session_state.get(WATCHLIST_KEY, watchlist),
+            region=active_region,
+            client=client,
+        ):
+            st.rerun()
+        event = getattr(result, "rating", None)
+        if isinstance(event, dict):
+            mid, chosen = event.get("movie_id"), event.get("rating")
+            if type(mid) is int and type(chosen) is int and 1 <= chosen <= 5:
+                item = items_by_id.get(mid)
+                if item is not None:
+                    changed = save_or_update_card_rating(
+                        mid,
+                        str(item["title"]),
+                        chosen,
+                        ratings,
+                        client=client,
+                    )
+                    if not changed and mid in ratings and int(ratings[mid]["rating"]) == chosen:
+                        changed = persist_watchlist_remove(mid, client=client)
+                        _clear_rating_widget_state(mid)
+                    if changed:
+                        st.session_state.pop(PENDING_RATING_KEY, None)
+                        st.rerun()
+        return
+
     for i, item in enumerate(items):
         if i % 2 == 0:
             columns = st.columns(2)
@@ -1875,13 +2095,15 @@ def build_taste_profile_stats(
 def _load_rated_movie_metadata(
     client: RecommenderAPIClient | None,
     movie_ids: tuple[int, ...],
+    *,
+    region: str = DEFAULT_REGION,
 ) -> dict[int, dict[str, Any]]:
     if client is None or not movie_ids:
         return {}
     try:
         if isinstance(client, RecommenderAPIClient):
-            return community_metadata(client.base_url, movie_ids, DEFAULT_REGION, client)
-        raw = client.get_catalog_movies(list(movie_ids), region=DEFAULT_REGION)
+            return community_metadata(client.base_url, movie_ids, region, client)
+        raw = client.get_catalog_movies(list(movie_ids), region=region)
         if isinstance(raw, dict) and isinstance(raw.get("movies"), list):
             return {
                 int(item["movie_id"]): item
@@ -2038,10 +2260,116 @@ def render_my_ratings(
     highest.metric("Highest rating", f"{max(scores)} / 5")
 
     render_taste_profile(genres, ratings, client=client)
+
+    ordered = sorted(ratings.items(), key=lambda item: item[1]["title"].casefold())
+    component = load_recommendation_grid()
+    if component is not None:
+        active_region = (
+            st.session_state.get(REGION_INPUT_KEY)
+            or st.session_state.get(STREAMING_REGION_KEY)
+            or DEFAULT_REGION
+        )
+        if active_region not in SUPPORTED_REGIONS:
+            active_region = DEFAULT_REGION
+        movie_ids = tuple(sorted(int(mid) for mid in ratings))
+        metadata_by_id = _load_rated_movie_metadata(client, movie_ids, region=active_region)
+        cards = []
+        entries_by_id: dict[int, dict[str, Any]] = {}
+        for rank, (movie_id, entry) in enumerate(ordered, start=1):
+            mid = int(movie_id)
+            entries_by_id[mid] = entry
+            meta = metadata_by_id.get(mid, {})
+            year_match = re.search(r"\((\d{4})\)\s*$", entry["title"])
+            merged_movie = {
+                **meta,
+                "movie_id": mid,
+                "title": entry["title"],
+                "release_year": meta.get("release_year")
+                or (int(year_match[1]) if year_match else None),
+            }
+            saved_score = int(entry["rating"])
+            predicted = entry.get("predicted_rating")
+            stamp = (
+                f"{saved_score}/5 · pred {float(predicted):.1f}"
+                if predicted is not None
+                else f"{saved_score}/5"
+            )
+            cards.append(
+                _build_unified_grid_card(
+                    merged_movie,
+                    rank=rank,
+                    client=client,
+                    user_rating=saved_score,
+                    in_watchlist=False,
+                    can_watchlist=False,
+                    can_delete=True,
+                    stamp_label=stamp,
+                    stamp_accent=True,
+                    predicted_rating=float(predicted) if predicted is not None else None,
+                )
+            )
+        result = _mount_recommendation_grid(
+            component,
+            key="my_ratings_grid",
+            data={
+                "layout": "grid",
+                "columns": 5,
+                "title": "Your rated films",
+                "description": (
+                    "Click any star to update instantly · Trash icon removes rating · "
+                    "Click poster to Inspect"
+                ),
+                "movies": cards,
+            },
+        )
+        delete_event = getattr(result, "delete_rating", None)
+        if isinstance(delete_event, dict):
+            del_id = delete_event.get("movie_id")
+            if type(del_id) is int and del_id in entries_by_id:
+                if delete_saved_rating(del_id, client=client):
+                    st.rerun()
+        rating_event = getattr(result, "rating", None)
+        if isinstance(rating_event, dict):
+            mid, value = rating_event.get("movie_id"), rating_event.get("rating")
+            if type(mid) is int and type(value) is int and 1 <= value <= 5:
+                entry = entries_by_id.get(mid)
+                if entry is not None and save_or_update_card_rating(
+                    mid,
+                    str(entry["title"]),
+                    value,
+                    ratings,
+                    predicted_rating=entry.get("predicted_rating"),
+                    client=client,
+                ):
+                    st.session_state.pop(PENDING_RATING_KEY, None)
+                    st.rerun()
+
+        if len(ratings) >= MIN_RATINGS:
+            st.button(
+                "View recommendations",
+                type="primary",
+                on_click=go_to,
+                args=("Recommendations",),
+                key="onboarding_my_ratings_to_recs",
+            )
+        else:
+            remaining_to_start = MIN_RATINGS - len(ratings)
+            movie_label = "movie" if remaining_to_start == 1 else "movies"
+            st.info(
+                f"Rate {remaining_to_start} more {movie_label} in Rate Movies to see recommendations."
+            )
+            st.button(
+                "Rate movies",
+                type="primary",
+                on_click=go_to,
+                args=("Rate Movies",),
+                key="onboarding_my_ratings_to_onboarding",
+            )
+        return
+
     st.subheader("Your rated films")
 
     updated: dict[int, dict[str, Any]] = {}
-    ordered = sorted(ratings.items(), key=lambda item: item[1]["title"].casefold())
     for i, (movie_id, entry) in enumerate(ordered):
         if i % 2 == 0:
             columns = st.columns(2)

@@ -306,3 +306,149 @@ def test_my_ratings_renders_taste_profile_section(tmp_path, monkeypatch):
     finally:
         app_main.community_metadata.clear()
         app.dependency_overrides.clear()
+
+
+def test_sidebar_toggle_css_is_always_visible_on_left_and_collapses_cleanly():
+    style = app_main.PAGE_STYLE
+    assert '[data-testid="stSidebar"][data-collapsed="false"]' in style
+    assert '[data-testid="stSidebar"][data-collapsed="true"]' in style
+    assert "min-width: 0 !important;" in style
+    assert "justify-content: flex-start !important;" in style
+    assert '[data-testid="stSidebarHeader"] [data-testid="stLogoSpacer"]' in style
+    assert "visibility: visible !important;" in style
+
+
+def test_unified_five_column_grid_jsx_and_css_contracts():
+    jsx = (GRID_DIR / "grid.jsx").read_text(encoding="utf-8")
+    css = (GRID_DIR / "grid.css").read_text(encoding="utf-8")
+
+    assert "export function CardGrid" in jsx
+    assert 'data?.layout === "grid"' in jsx
+    assert "TrashIcon" in jsx
+    assert 'setTriggerValue("delete_rating"' in jsx
+    assert ".poster-grid" in css
+    assert "--grid-columns" in css
+    assert ".delete-icon" in css
+    assert "radial-gradient" not in css
+
+
+def test_search_watchlist_and_my_ratings_mount_unified_five_column_grid(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    captured: list[tuple[str, dict]] = []
+    next_result: dict[str, object] = {}
+    reruns: list[bool] = []
+
+    def fake_component(
+        *,
+        key,
+        data,
+        on_rating_change=None,
+        on_watchlist_change=None,
+        on_delete_rating_change=None,
+    ):
+        captured.append((key, data))
+        return SimpleNamespace(**next_result)
+
+    monkeypatch.setattr(app_main, "load_recommendation_grid", lambda: fake_component)
+    monkeypatch.setattr(app_main, "alternate_poster", lambda movie: None)
+    monkeypatch.setattr(app_main.st, "rerun", lambda: reruns.append(True))
+
+    client = Mock(base_url="http://backend", token=None)
+    client.search_catalog.return_value = {
+        "movies": [
+            {
+                "movie_id": i,
+                "title": f"Film {i} (2020)",
+                "genres": ["Sci-Fi"],
+                "release_year": 2020,
+                "watch_providers": {"flatrate": ["Netflix"]},
+            }
+            for i in range(1, 11)
+        ]
+    }
+    client.get_catalog_movies.return_value = {
+        "movies": [
+            {
+                "movie_id": 1,
+                "title": "Film 1 (2020)",
+                "genres": ["Sci-Fi"],
+                "release_year": 2020,
+                "watch_providers": {"flatrate": ["Netflix"]},
+            }
+        ]
+    }
+
+    # 1. Search mounts a 5-column grid (5+5 for 10 matches) and handles star rating events.
+    monkeypatch.setattr(app_main.st, "text_input", lambda *args, **kwargs: "Film")
+    saved_calls: list[tuple] = []
+    monkeypatch.setattr(
+        app_main,
+        "save_or_update_card_rating",
+        lambda *args, **kwargs: saved_calls.append((args, kwargs)) or True,
+    )
+    next_result.clear()
+    next_result["rating"] = {"movie_id": 2, "rating": 5}
+    app_main.render_catalog_search(client, {1: {"title": "Film 1 (2020)", "rating": 4}})
+
+    search_key, search_data = captured[-1]
+    assert search_key == "catalog_search_grid:film"
+    assert search_data["layout"] == "grid"
+    assert search_data["columns"] == 5
+    assert len(search_data["movies"]) == 10
+    assert search_data["movies"][0]["stamp_label"] == "Rated · 4/5"
+    assert search_data["movies"][1]["stamp_label"] == "#02"
+    assert len(saved_calls) == 1
+    assert saved_calls[0][0][:3] == (2, "Film 2 (2020)", 5)
+    assert reruns
+
+    # 2. Watchlist mounts a 5-column grid and handles bookmark removal.
+    removed_wl: list[int] = []
+    monkeypatch.setattr(
+        app_main,
+        "persist_watchlist_remove",
+        lambda movie_id, client=None: removed_wl.append(movie_id) or True,
+    )
+    next_result.clear()
+    next_result["watchlist"] = {"movie_id": 1, "action": "remove"}
+    watchlist = {
+        1: {
+            "movie_id": 1,
+            "title": "Film 1 (2020)",
+            "genres": ["Sci-Fi"],
+            "release_year": 2020,
+        }
+    }
+    monkeypatch.setitem(app_main.st.session_state, onboarding_auth.WATCHLIST_KEY, watchlist)
+    app_main.render_watchlist(client, {}, watchlist)
+
+    wl_key, wl_data = captured[-1]
+    assert wl_key == "watchlist_grid"
+    assert wl_data["layout"] == "grid"
+    assert wl_data["columns"] == 5
+    assert wl_data["movies"][0]["rating_hint"] == "Rate when watched"
+    assert removed_wl == [1]
+
+    # 3. My Ratings mounts a 5-column grid with delete_rating support.
+    deleted_ratings: list[int] = []
+    monkeypatch.setattr(
+        app_main,
+        "delete_saved_rating",
+        lambda movie_id, client=None: deleted_ratings.append(movie_id) or True,
+    )
+    next_result.clear()
+    next_result["delete_rating"] = {"movie_id": 1}
+    app_main.render_my_ratings(
+        ["Sci-Fi"],
+        {1: {"title": "Film 1 (2020)", "rating": 5, "predicted_rating": 4.6}},
+        client=client,
+    )
+
+    mr_key, mr_data = captured[-1]
+    assert mr_key == "my_ratings_grid"
+    assert mr_data["layout"] == "grid"
+    assert mr_data["columns"] == 5
+    assert mr_data["movies"][0]["can_delete"] is True
+    assert mr_data["movies"][0]["stamp_label"] == "5/5 · pred 4.6"
+    assert deleted_ratings == [1]

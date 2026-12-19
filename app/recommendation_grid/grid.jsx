@@ -61,6 +61,20 @@ function CloseIcon() {
   );
 }
 
+function TrashIcon() {
+  return (
+    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M3 6h18M8 6V4h8v2m-9 0 1 14h8l1-14"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function formatIndex(rank) {
   const num = Number(rank);
   if (!Number.isFinite(num) || num < 1) return "#00";
@@ -112,6 +126,7 @@ export function StarRating({
   onRate,
   compact = false,
   trailing = null,
+  idleHint = "",
 }) {
   const [hovered, setHovered] = useState(0);
   const [submitted, setSubmitted] = useState(null);
@@ -160,9 +175,11 @@ export function StarRating({
     ? `${hovered} / 5`
     : currentRating != null
       ? `Your rating · ${currentRating} / 5`
-      : compact
-        ? ""
-        : "Rate this film";
+      : idleHint
+        ? idleHint
+        : compact
+          ? ""
+          : "Rate this film";
 
   return (
     <div className="card-rating">
@@ -267,7 +284,13 @@ export function WatchlistToggle({
   );
 }
 
-function MovieDetailModal({ movie, onClose, onRate, onToggleWatchlist }) {
+function MovieDetailModal({
+  movie,
+  onClose,
+  onRate,
+  onToggleWatchlist,
+  onDeleteRating,
+}) {
   const [failedSources, setFailedSources] = useState([]);
 
   useEffect(() => {
@@ -296,10 +319,28 @@ function MovieDetailModal({ movie, onClose, onRate, onToggleWatchlist }) {
   const overview = typeof movie.overview === "string" ? movie.overview.trim() : "";
   const { streamProviders, rentBuyProviders, watchLink } = extractStreaming(movie);
   const scoreValue = movie.votes != null ? movie.average : movie.score;
-  const scoreLabel =
-    movie.votes != null
-      ? `${scoreValue.toFixed(2)} / 5.00 audience (${movie.votes.toLocaleString()} votes)`
-      : `${scoreValue.toFixed(2)} / 5.00 predicted`;
+  const hasNumericScore = typeof scoreValue === "number" && Number.isFinite(scoreValue);
+  let kickerText = "";
+  if (movie.votes != null && hasNumericScore) {
+    kickerText = `${formatIndex(movie.rank)} · ${scoreValue.toFixed(2)} / 5.00 audience (${movie.votes.toLocaleString()} votes)`;
+  } else if (hasNumericScore) {
+    kickerText = `${formatIndex(movie.rank)} · ${scoreValue.toFixed(2)} / 5.00 predicted`;
+  } else if (movie.user_rating != null) {
+    const predPart =
+      typeof movie.predicted_rating === "number" && Number.isFinite(movie.predicted_rating)
+        ? ` · predicted ${movie.predicted_rating.toFixed(2)}`
+        : "";
+    kickerText = `Your rating · ${movie.user_rating} / 5${predPart}`;
+  } else if (movie.stamp_label) {
+    kickerText = movie.stamp_label;
+  } else {
+    kickerText = "Catalog film";
+  }
+  const showWhySection =
+    movie.votes == null &&
+    (movie.matched_genres?.length > 0 ||
+      Boolean(movie.scoring_explanation) ||
+      movie.training_rating_count != null);
   const metaParts = [
     year,
     ...(movie.genres || []),
@@ -342,9 +383,7 @@ function MovieDetailModal({ movie, onClose, onRate, onToggleWatchlist }) {
             )}
           </div>
           <div className="modal-info">
-            <span className="feature-kicker">
-              {formatIndex(movie.rank)} · {scoreLabel}
-            </span>
+            <span className="feature-kicker">{kickerText}</span>
             <h3>{stripYearSuffix(movie.title)}</h3>
             {metaParts.length > 0 && <p className="hero-meta">{metaParts.join(" · ")}</p>}
             {overview && <p className="modal-overview">{overview}</p>}
@@ -405,7 +444,7 @@ function MovieDetailModal({ movie, onClose, onRate, onToggleWatchlist }) {
               </div>
             )}
 
-            {movie.votes == null && (
+            {showWhySection && (
               <div className="modal-section">
                 <div className="modal-section-title">Why this movie?</div>
                 {movie.matched_genres?.length > 0 && (
@@ -440,6 +479,19 @@ function MovieDetailModal({ movie, onClose, onRate, onToggleWatchlist }) {
                 canRate={movie.can_rate}
                 onRate={onRate}
               />
+              {movie.can_delete && onDeleteRating && (
+                <button
+                  type="button"
+                  className="btn-secondary btn-danger"
+                  onClick={() => {
+                    onDeleteRating({ movie_id: movie.movie_id });
+                    onClose();
+                  }}
+                >
+                  <TrashIcon />
+                  <span>Remove rating</span>
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -452,6 +504,7 @@ export function MovieCard({
   movie,
   onRate,
   onToggleWatchlist,
+  onDeleteRating,
   onInspect,
   featured = false,
 }) {
@@ -569,6 +622,14 @@ export function MovieCard({
 
   const subParts = [year, (movie.genres || [])[0]].filter(Boolean);
   const primaryStream = streamProviders[0] || null;
+  const hasNumericScore = typeof scoreValue === "number" && Number.isFinite(scoreValue);
+  const stampText = movie.stamp_label
+    ? String(movie.stamp_label)
+    : hasNumericScore
+      ? `${formatIndex(movie.rank)} · ${scoreValue.toFixed(2)}`
+      : formatIndex(movie.rank);
+  const stampClass = movie.stamp_accent ? "card-index-stamp is-accent" : "card-index-stamp";
+  const canDelete = Boolean(movie.can_delete && onDeleteRating);
 
   return (
     <article className="movie-card">
@@ -595,17 +656,32 @@ export function MovieCard({
       </div>
       <div className="movie-details">
         <div className="card-index-row">
-          <span className="card-index-stamp" aria-label={`Rank ${movie.rank}`}>
-            {formatIndex(movie.rank)} · {scoreValue.toFixed(2)}
+          <span className={stampClass} title={stampText}>
+            {stampText}
           </span>
-          {canWatchlist && (
-            <WatchlistToggle
-              movieId={movie.movie_id}
-              title={movie.title}
-              inWatchlist={movie.in_watchlist}
-              onToggleWatchlist={onToggleWatchlist}
-              compact
-            />
+          {canDelete ? (
+            <button
+              type="button"
+              className="delete-icon"
+              aria-label={`Delete rating for ${movie.title}`}
+              title="Remove rating"
+              onClick={(event) => {
+                event.stopPropagation();
+                onDeleteRating({ movie_id: movie.movie_id });
+              }}
+            >
+              <TrashIcon />
+            </button>
+          ) : (
+            canWatchlist && (
+              <WatchlistToggle
+                movieId={movie.movie_id}
+                title={movie.title}
+                inWatchlist={movie.in_watchlist}
+                onToggleWatchlist={onToggleWatchlist}
+                compact
+              />
+            )
           )}
         </div>
         <h3 title={movie.title}>{cleanTitle}</h3>
@@ -627,6 +703,7 @@ export function MovieCard({
           canRate={movie.can_rate}
           onRate={onRate}
           compact
+          idleHint={movie.rating_hint || ""}
           trailing={
             <button
               type="button"
@@ -736,7 +813,46 @@ export function Shelf({
   );
 }
 
-function GridApp({ data, onRate, onToggleWatchlist }) {
+export function CardGrid({
+  title,
+  description,
+  movies,
+  columns = 5,
+  onRate,
+  onToggleWatchlist,
+  onDeleteRating,
+  onInspect,
+}) {
+  if (!movies.length) return null;
+  const colCount = Math.max(2, Math.min(5, Number(columns) || 5));
+
+  return (
+    <section className="shelf shelf-grid" aria-label={title || "Movies"}>
+      {(title || description) && (
+        <header>
+          <div className="shelf-heading">
+            {title && <h2>{title}</h2>}
+            {description && <span className="shelf-desc">{description}</span>}
+          </div>
+        </header>
+      )}
+      <div className="poster-grid" style={{ "--grid-columns": colCount }}>
+        {movies.map((movie) => (
+          <MovieCard
+            key={movie.movie_id}
+            movie={movie}
+            onRate={onRate}
+            onToggleWatchlist={onToggleWatchlist}
+            onDeleteRating={onDeleteRating}
+            onInspect={onInspect}
+          />
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function GridApp({ data, onRate, onToggleWatchlist, onDeleteRating }) {
   const [selectedId, setSelectedId] = useState(null);
   const movies = data?.movies ?? [];
   const selectedMovie =
@@ -751,6 +867,30 @@ function GridApp({ data, onRate, onToggleWatchlist }) {
   }, [selectedId, selectedMovie]);
 
   const handleInspect = (movie) => setSelectedId(movie.movie_id);
+
+  if (data?.layout === "grid") {
+    return (
+      <>
+        <CardGrid
+          title={data.title}
+          description={data.description}
+          movies={movies}
+          columns={data.columns ?? 5}
+          onRate={onRate}
+          onToggleWatchlist={onToggleWatchlist}
+          onDeleteRating={onDeleteRating}
+          onInspect={handleInspect}
+        />
+        <MovieDetailModal
+          movie={selectedMovie}
+          onClose={() => setSelectedId(null)}
+          onRate={onRate}
+          onToggleWatchlist={onToggleWatchlist}
+          onDeleteRating={onDeleteRating}
+        />
+      </>
+    );
+  }
 
   if (data?.community) {
     return (
@@ -768,6 +908,7 @@ function GridApp({ data, onRate, onToggleWatchlist }) {
           onClose={() => setSelectedId(null)}
           onRate={onRate}
           onToggleWatchlist={onToggleWatchlist}
+          onDeleteRating={onDeleteRating}
         />
       </>
     );
@@ -799,6 +940,7 @@ function GridApp({ data, onRate, onToggleWatchlist }) {
         onClose={() => setSelectedId(null)}
         onRate={onRate}
         onToggleWatchlist={onToggleWatchlist}
+        onDeleteRating={onDeleteRating}
       />
     </>
   );
@@ -816,11 +958,13 @@ export default function render({ parentElement, data, setTriggerValue }) {
 
   const onRate = (rating) => setTriggerValue("rating", rating);
   const onToggleWatchlist = (payload) => setTriggerValue("watchlist", payload);
+  const onDeleteRating = (payload) => setTriggerValue("delete_rating", payload);
   root.render(
     <GridApp
       data={data}
       onRate={onRate}
       onToggleWatchlist={onToggleWatchlist}
+      onDeleteRating={onDeleteRating}
     />,
   );
 }
