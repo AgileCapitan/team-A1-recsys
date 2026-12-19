@@ -359,6 +359,7 @@ jobs:
 
             echo "Rebuilding and restarting Docker containers..."
             docker compose --profile mlflow up -d --build --remove-orphans
+            docker compose --profile mlflow up -d --force-recreate --no-deps caddy
             if [ "$SHOULD_STAGE" = "true" ]; then
               docker compose --profile mlflow up -d --force-recreate --no-deps backend
             fi
