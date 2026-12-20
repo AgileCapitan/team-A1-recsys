@@ -646,3 +646,70 @@ def test_render_quick_rate_mounts_component_and_handles_skip_and_rate(monkeypatc
     assert "New batch" not in jsx
     assert ".qr-card" in css
     assert ".qr-queue" not in css
+
+
+def test_render_quick_rate_dynamically_expands_tiers_widens_genres_and_recycles_skips(
+    monkeypatch,
+):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    captured: list[list[int]] = []
+    calls: list[tuple[tuple[str, ...], int]] = []
+
+    def fake_component(*, key, data, **_kwargs):
+        captured.append([m["movie_id"] for m in data["movies"]])
+        return SimpleNamespace()
+
+    monkeypatch.setattr(app_main, "load_recommendation_grid", lambda: fake_component)
+    monkeypatch.setattr(app_main, "alternate_poster", lambda movie: None)
+    monkeypatch.setitem(app_main.st.session_state, onboarding_auth.WATCHLIST_KEY, {})
+    monkeypatch.setitem(app_main.st.session_state, app_main.QUICK_RATE_SKIPPED_KEY, set())
+    monkeypatch.delitem(app_main.st.session_state, app_main.QUICK_RATE_ORDER_KEY, raising=False)
+
+    action_tier1 = [
+        {"movie_id": i, "title": f"Action {i} (2000)", "genres": ["Action"]} for i in range(1, 7)
+    ]
+    action_tier2 = action_tier1 + [
+        {"movie_id": i, "title": f"Action {i} (2001)", "genres": ["Action"]} for i in range(7, 13)
+    ]
+    comedy_tier1 = [
+        {"movie_id": i, "title": f"Comedy {i} (2005)", "genres": ["Comedy"]}
+        for i in range(101, 107)
+    ]
+
+    def fake_get_rating_options(*, genres, per_genre=25, region=None):
+        g_tuple = tuple(genres)
+        calls.append((g_tuple, per_genre))
+        if g_tuple == ("Action",):
+            return {"movies": action_tier1 if per_genre <= 25 else action_tier2}
+        return {"movies": comedy_tier1}
+
+    client = Mock(base_url="http://backend", token=None)
+    client.get_rating_options.side_effect = fake_get_rating_options
+
+    # 1. Initial load fetches ONLY per_genre=25 for Action (6 unseen >= refill threshold 5).
+    app_main.render_quick_rate(client, ["Action", "Comedy"], ["Action"], {})
+    assert calls == [(("Action",), 25)]
+    assert captured[-1] == [1, 2, 3, 4, 5, 6]
+
+    # 2. Skipping 2 leaves 4 (< 5) -> auto-expands to per_genre=100 and appends 7..12 AFTER 3..6!
+    app_main.st.session_state[app_main.QUICK_RATE_SKIPPED_KEY] = {1, 2}
+    app_main.render_quick_rate(client, ["Action", "Comedy"], ["Action"], {})
+    assert (("Action",), 100) in calls
+    assert captured[-1] == [3, 4, 5, 6, 7, 8, 9, 10, 11, 12]
+
+    # 3. Skipping all 12 Action movies -> automatically widens to Comedy (other catalog genres)!
+    app_main.st.session_state[app_main.QUICK_RATE_SKIPPED_KEY] = set(range(1, 13))
+    app_main.render_quick_rate(client, ["Action", "Comedy"], ["Action"], {})
+    assert (("Comedy",), 25) in calls
+    assert captured[-1] == [101, 102, 103, 104, 105, 106]
+
+    # 4. Skipping every single movie in the catalog recycles skipped films instead of dead-ending!
+    app_main.st.session_state[app_main.QUICK_RATE_SKIPPED_KEY] = set(range(1, 13)) | set(
+        range(101, 107)
+    )
+    app_main.render_quick_rate(client, ["Action", "Comedy"], ["Action"], {})
+    assert app_main.st.session_state[app_main.QUICK_RATE_SKIPPED_KEY] == set()
+    assert captured[-1][0] == 1
+    assert len(captured[-1]) == 18
