@@ -566,7 +566,6 @@ def test_quick_rate_queue_interleaves_genres_and_excludes_rated_watchlist_skippe
         ratings={7: {"title": "Rated Film (1999)", "rating": 5}},
         watchlist={8: {"movie_id": 8, "title": "Watchlisted Film (2005)"}},
         skipped_ids={9},
-        seed=0,
         limit=10,
     )
     ids = [m["movie_id"] for m in queue]
@@ -574,20 +573,8 @@ def test_quick_rate_queue_interleaves_genres_and_excludes_rated_watchlist_skippe
     # First three should interleave one per selected genre: Action, Sci-Fi, Drama.
     assert ids[:3] == [1, 4, 6]
 
-    shuffled = app_main.build_quick_rate_queue(
-        movies,
-        ["Action", "Sci-Fi", "Drama"],
-        ratings={7: {"title": "Rated Film (1999)", "rating": 5}},
-        watchlist={8: {"movie_id": 8, "title": "Watchlisted Film (2005)"}},
-        skipped_ids={9},
-        seed=2,
-        limit=10,
-    )
-    assert set(m["movie_id"] for m in shuffled) == {1, 2, 3, 4, 5, 6}
-    assert [m["movie_id"] for m in shuffled] != ids
 
-
-def test_render_quick_rate_mounts_component_and_handles_skip_shuffle_rate_watchlist(monkeypatch):
+def test_render_quick_rate_mounts_component_and_handles_skip_and_rate(monkeypatch):
     from types import SimpleNamespace
     from unittest.mock import Mock
 
@@ -603,7 +590,6 @@ def test_render_quick_rate_mounts_component_and_handles_skip_shuffle_rate_watchl
         on_watchlist_change=None,
         on_delete_rating_change=None,
         on_skip_change=None,
-        on_shuffle_change=None,
     ):
         captured.append((key, data))
         return SimpleNamespace(**next_result)
@@ -613,34 +599,29 @@ def test_render_quick_rate_mounts_component_and_handles_skip_shuffle_rate_watchl
     monkeypatch.setattr(app_main.st, "rerun", lambda: reruns.append(True))
     monkeypatch.setitem(app_main.st.session_state, onboarding_auth.WATCHLIST_KEY, {})
     monkeypatch.setitem(app_main.st.session_state, app_main.QUICK_RATE_SKIPPED_KEY, set())
-    monkeypatch.setitem(app_main.st.session_state, app_main.QUICK_RATE_SEED_KEY, 0)
+    monkeypatch.delitem(app_main.st.session_state, app_main.QUICK_RATE_ORDER_KEY, raising=False)
 
     client = Mock(base_url="http://backend", token=None)
     client.get_rating_options.return_value = {
         "movies": [
-            {"movie_id": 10, "title": "Inception (2010)", "genres": ["Action", "Sci-Fi"]},
-            {"movie_id": 20, "title": "The Matrix (1999)", "genres": ["Action", "Sci-Fi"]},
+            {"movie_id": 10, "title": "Action One (2010)", "genres": ["Action"]},
+            {"movie_id": 11, "title": "Action Two (2012)", "genres": ["Action"]},
+            {"movie_id": 20, "title": "SciFi One (1999)", "genres": ["Sci-Fi"]},
         ]
     }
 
-    # 1. Skip adds movie_id to session skipped set and reruns.
+    # 1. Initial render interleaves [10 (Action), 20 (Sci-Fi), 11 (Action)]. Skipping 10 keeps 20 next!
     next_result.clear()
     next_result["skip"] = {"movie_id": 10}
     app_main.render_quick_rate(client, ["Action", "Sci-Fi"], ["Action", "Sci-Fi"], {})
     _, data = captured[-1]
     assert data["layout"] == "quick_rate"
-    assert data["movies"][0]["matched_genres"] == ["Action", "Sci-Fi"]
+    assert [m["movie_id"] for m in data["movies"]] == [10, 20, 11]
+    assert data["movies"][0]["matched_genres"] == ["Action"]
     assert 10 in app_main.st.session_state[app_main.QUICK_RATE_SKIPPED_KEY]
     assert len(reruns) == 1
 
-    # 2. Shuffle increments QUICK_RATE_SEED_KEY and reruns.
-    next_result.clear()
-    next_result["shuffle"] = {"nonce": 123}
-    app_main.render_quick_rate(client, ["Action", "Sci-Fi"], ["Action", "Sci-Fi"], {})
-    assert app_main.st.session_state[app_main.QUICK_RATE_SEED_KEY] == 1
-    assert len(reruns) == 2
-
-    # 3. Rating calls save_or_update_card_rating and reruns.
+    # 2. Next render preserves the pinned order [20, 11] instead of jumping 11 ahead of 20!
     saved: list[tuple] = []
     monkeypatch.setattr(
         app_main,
@@ -650,14 +631,18 @@ def test_render_quick_rate_mounts_component_and_handles_skip_shuffle_rate_watchl
     next_result.clear()
     next_result["rating"] = {"movie_id": 20, "rating": 5}
     app_main.render_quick_rate(client, ["Action", "Sci-Fi"], ["Action", "Sci-Fi"], {})
-    assert saved == [(20, "The Matrix (1999)", 5, {})]
-    assert len(reruns) == 3
+    _, data2 = captured[-1]
+    assert [m["movie_id"] for m in data2["movies"]] == [20, 11]
+    assert saved == [(20, "SciFi One (1999)", 5, {})]
+    assert len(reruns) == 2
 
-    # JSX & CSS contracts
+    # JSX & CSS contracts: Quick-Rate Card stays clean without Up next or New batch shuffle.
     jsx = (GRID_DIR / "grid.jsx").read_text(encoding="utf-8")
     css = (GRID_DIR / "grid.css").read_text(encoding="utf-8")
     assert "export function QuickRateCard" in jsx
     assert 'data?.layout === "quick_rate"' in jsx
     assert "Haven't seen" in jsx
+    assert "Up next" not in jsx
+    assert "New batch" not in jsx
     assert ".qr-card" in css
-    assert ".qr-queue" in css
+    assert ".qr-queue" not in css

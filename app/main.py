@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import json
 import os
-import random
 import re
 from base64 import b64encode
 from html import escape
@@ -74,7 +73,7 @@ LIMIT_KEY = "onboarding_recommendation_limit"
 PENDING_RATING_KEY = "onboarding_pending_rating"
 SEARCH_QUERY_KEY = "onboarding_search_query"
 QUICK_RATE_SKIPPED_KEY = "onboarding_quick_rate_skipped"
-QUICK_RATE_SEED_KEY = "onboarding_quick_rate_seed"
+QUICK_RATE_ORDER_KEY = "onboarding_quick_rate_order"
 REGION_INPUT_KEY = "onboarding_region_input"
 PROVIDERS_INPUT_KEY = "onboarding_providers_input"
 PAGES = ("Recommendations", "Rate Movies", "Watchlist", "My Ratings")
@@ -1264,7 +1263,6 @@ def build_quick_rate_queue(
     watchlist: dict[int, dict[str, Any]],
     skipped_ids: set[int],
     *,
-    seed: int = 0,
     limit: int = QUICK_RATE_BATCH_SIZE,
 ) -> list[dict[str, Any]]:
     """Filter out rated/watchlist/skipped films and interleave across selected genres."""
@@ -1301,11 +1299,6 @@ def build_quick_rate_queue(
         pool = interleaved
     else:
         pool = deduped
-
-    if seed > 0 and len(pool) > 1:
-        rng = random.Random(seed)
-        pool = list(pool)
-        rng.shuffle(pool)
 
     return pool[:limit]
 
@@ -1355,23 +1348,41 @@ def render_quick_rate(
     watchlist = st.session_state.get(WATCHLIST_KEY, {})
     skipped_raw = st.session_state.get(QUICK_RATE_SKIPPED_KEY, set())
     skipped: set[int] = {int(mid) for mid in skipped_raw}
-    seed = int(st.session_state.get(QUICK_RATE_SEED_KEY, 0))
 
-    queue = build_quick_rate_queue(
-        candidates,
-        selected_genres,
-        ratings,
-        watchlist,
-        skipped,
-        seed=seed,
-        limit=QUICK_RATE_BATCH_SIZE,
-    )
+    candidates_by_id = {int(movie["movie_id"]): movie for movie in candidates}
+    excluded = {int(mid) for mid in ratings} | {int(mid) for mid in watchlist} | skipped
+
+    cached_order = st.session_state.get(QUICK_RATE_ORDER_KEY)
+    if (
+        isinstance(cached_order, tuple)
+        and len(cached_order) == 2
+        and cached_order[0] == target_genres
+        and isinstance(cached_order[1], list)
+    ):
+        pinned_ids = cached_order[1]
+    else:
+        ordered_all = build_quick_rate_queue(
+            candidates,
+            selected_genres,
+            ratings,
+            watchlist,
+            skipped,
+            limit=len(candidates),
+        )
+        pinned_ids = [int(movie["movie_id"]) for movie in ordered_all]
+        st.session_state[QUICK_RATE_ORDER_KEY] = (target_genres, pinned_ids)
+
+    queue = [
+        candidates_by_id[mid]
+        for mid in pinned_ids
+        if mid not in excluded and mid in candidates_by_id
+    ][:QUICK_RATE_BATCH_SIZE]
     if not queue:
         if skipped:
             st.info("You’ve skipped all suggested films in this genre set.")
             if st.button("Reset skipped films", key="onboarding_quick_rate_reset"):
                 st.session_state[QUICK_RATE_SKIPPED_KEY] = set()
-                st.session_state[QUICK_RATE_SEED_KEY] = seed + 1
+                st.session_state.pop(QUICK_RATE_ORDER_KEY, None)
                 st.rerun()
         return
 
@@ -1388,25 +1399,19 @@ def render_quick_rate(
             user_rating=None,
             in_watchlist=False,
             can_watchlist=True,
-            stamp_label=f"#{rank:02d} of {len(queue)}",
+            stamp_label="Quick rate",
         )
         card["matched_genres"] = [g for g in (movie.get("genres") or []) if g in selected_set]
         cards.append(card)
 
     result = _mount_recommendation_grid(
         component,
-        key=f"quick_rate_card:{'|'.join(target_genres)}:{seed}",
+        key=f"quick_rate_card:{'|'.join(target_genres)}",
         data={
             "layout": "quick_rate",
-            "total_in_batch": len(cards),
             "movies": cards,
         },
     )
-
-    shuffle_event = getattr(result, "shuffle", None)
-    if isinstance(shuffle_event, dict):
-        st.session_state[QUICK_RATE_SEED_KEY] = seed + 1
-        st.rerun()
 
     skip_event = getattr(result, "skip", None)
     if isinstance(skip_event, dict):
@@ -1710,7 +1715,6 @@ def _mount_recommendation_grid(component, *, key: str, data: dict[str, Any]):
             on_watchlist_change=lambda: None,
             on_delete_rating_change=lambda: None,
             on_skip_change=lambda: None,
-            on_shuffle_change=lambda: None,
         )
     except TypeError:
         try:
