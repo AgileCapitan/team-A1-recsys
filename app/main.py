@@ -63,6 +63,8 @@ BACKEND_URL = os.getenv("API_URL", "http://localhost:8000")
 MIN_RATINGS = 3
 DEFAULT_RECOMMENDATION_LIMIT = 20
 QUICK_RATE_BATCH_SIZE = 20
+QUICK_RATE_REFILL_THRESHOLD = 5
+QUICK_RATE_PER_GENRE_TIERS = (25, 100, 500, 5000)
 SUPPORTED_REGIONS = ("DE", "AT", "CH", "US", "GB", "FR", "ES")
 DEFAULT_REGION = "DE"
 
@@ -1241,19 +1243,60 @@ def render_catalog_search(
                             st.rerun()
 
 
-@st.cache_data(ttl=300, max_entries=16, show_spinner=False)
+@st.cache_data(ttl=300, max_entries=32, show_spinner=False)
 def quick_rate_candidates(
     base_url: str,
     version: str,
     genres: tuple[str, ...],
     region: str,
     _client: RecommenderAPIClient,
+    *,
+    per_genre: int = 25,
 ) -> list[dict[str, Any]]:
-    """Fetch popular rateable films for the selected genres and region."""
-    response = _client.get_rating_options(genres=list(genres), per_genre=25, region=region)
+    """Fetch popular rateable films for the selected genres, depth tier, and region."""
+    response = _client.get_rating_options(genres=list(genres), per_genre=per_genre, region=region)
     if not isinstance(response, dict) or not isinstance(response.get("movies"), list):
         return []
     return [item for item in response["movies"] if isinstance(item, dict) and "movie_id" in item]
+
+
+def _fetch_quick_rate_stage(
+    client: RecommenderAPIClient,
+    model_version: str,
+    genres: tuple[str, ...],
+    region: str,
+    per_genre: int,
+) -> list[dict[str, Any]]:
+    if isinstance(client, RecommenderAPIClient):
+        return quick_rate_candidates(
+            client.base_url,
+            model_version,
+            genres,
+            region,
+            client,
+            per_genre=per_genre,
+        )
+    raw = client.get_rating_options(genres=list(genres), per_genre=per_genre, region=region)
+    return (
+        [item for item in raw["movies"] if isinstance(item, dict) and "movie_id" in item]
+        if isinstance(raw, dict) and isinstance(raw.get("movies"), list)
+        else []
+    )
+
+
+def _quick_rate_stages(
+    target_genres: tuple[str, ...],
+    available_genres: list[str],
+) -> list[tuple[tuple[str, ...], int]]:
+    """Build progressive depth tiers for selected genres, then widen to the full catalog."""
+    stages: list[tuple[tuple[str, ...], int]] = [
+        (target_genres, tier) for tier in QUICK_RATE_PER_GENRE_TIERS
+    ]
+    target_set = set(target_genres)
+    other_genres = tuple(genre for genre in available_genres if genre not in target_set)
+    if other_genres:
+        stages.extend((other_genres, tier) for tier in QUICK_RATE_PER_GENRE_TIERS)
+    return stages
 
 
 def build_quick_rate_queue(
@@ -1311,7 +1354,7 @@ def render_quick_rate(
     *,
     model_version: str = "",
 ) -> None:
-    """Render a 1-by-1 Quick-Rate Card when the search box is empty."""
+    """Render a 1-by-1 Quick-Rate Card with dynamic full-catalog refill when search is empty."""
     component = load_recommendation_grid()
     if component is None:
         return
@@ -1328,62 +1371,92 @@ def render_quick_rate(
     if active_region not in SUPPORTED_REGIONS:
         active_region = DEFAULT_REGION
 
-    try:
-        if isinstance(client, RecommenderAPIClient):
-            candidates = quick_rate_candidates(
-                client.base_url, model_version, target_genres, active_region, client
-            )
-        else:
-            raw = client.get_rating_options(
-                genres=list(target_genres), per_genre=25, region=active_region
-            )
-            candidates = (
-                [item for item in raw["movies"] if isinstance(item, dict) and "movie_id" in item]
-                if isinstance(raw, dict) and isinstance(raw.get("movies"), list)
-                else []
-            )
-    except APIError:
-        return
+    stages = _quick_rate_stages(target_genres, available_genres)
+    scope = (target_genres, active_region)
 
     watchlist = st.session_state.get(WATCHLIST_KEY, {})
     skipped_raw = st.session_state.get(QUICK_RATE_SKIPPED_KEY, set())
     skipped: set[int] = {int(mid) for mid in skipped_raw}
+    rated_or_saved = {int(mid) for mid in ratings} | {int(mid) for mid in watchlist}
+    excluded = rated_or_saved | skipped
 
-    candidates_by_id = {int(movie["movie_id"]): movie for movie in candidates}
-    excluded = {int(mid) for mid in ratings} | {int(mid) for mid in watchlist} | skipped
-
-    cached_order = st.session_state.get(QUICK_RATE_ORDER_KEY)
-    if (
-        isinstance(cached_order, tuple)
-        and len(cached_order) == 2
-        and cached_order[0] == target_genres
-        and isinstance(cached_order[1], list)
+    state = st.session_state.get(QUICK_RATE_ORDER_KEY)
+    if not (
+        isinstance(state, dict)
+        and state.get("scope") == scope
+        and isinstance(state.get("pinned_ids"), list)
+        and isinstance(state.get("movies_by_id"), dict)
     ):
-        pinned_ids = cached_order[1]
-    else:
-        ordered_all = build_quick_rate_queue(
-            candidates,
-            selected_genres,
+        state = {
+            "scope": scope,
+            "stage_index": -1,
+            "pinned_ids": [],
+            "movies_by_id": {},
+        }
+
+    pinned_ids: list[int] = state["pinned_ids"]
+    known_movies: dict[int, dict[str, Any]] = state["movies_by_id"]
+    pinned_set = set(pinned_ids)
+    stage_index = int(state.get("stage_index", -1))
+
+    def _remaining_ids(blocked: set[int]) -> list[int]:
+        return [mid for mid in pinned_ids if mid not in blocked and mid in known_movies]
+
+    remaining = _remaining_ids(excluded)
+    while len(remaining) < QUICK_RATE_REFILL_THRESHOLD and stage_index + 1 < len(stages):
+        stage_index += 1
+        stage_genres, per_genre = stages[stage_index]
+        try:
+            fetched = _fetch_quick_rate_stage(
+                client, model_version, stage_genres, active_region, per_genre
+            )
+        except APIError:
+            if not remaining:
+                return
+            break
+
+        unseen_batch = [movie for movie in fetched if int(movie["movie_id"]) not in pinned_set]
+        ordered_new = build_quick_rate_queue(
+            unseen_batch,
+            list(stage_genres),
             ratings,
             watchlist,
             skipped,
-            limit=len(candidates),
+            limit=len(unseen_batch),
         )
-        pinned_ids = [int(movie["movie_id"]) for movie in ordered_all]
-        st.session_state[QUICK_RATE_ORDER_KEY] = (target_genres, pinned_ids)
+        for movie in ordered_new:
+            mid = int(movie["movie_id"])
+            known_movies[mid] = movie
+            if mid not in pinned_set:
+                pinned_ids.append(mid)
+                pinned_set.add(mid)
+        for movie in fetched:
+            mid = int(movie["movie_id"])
+            known_movies.setdefault(mid, movie)
+        remaining = _remaining_ids(excluded)
 
-    queue = [
-        candidates_by_id[mid]
-        for mid in pinned_ids
-        if mid not in excluded and mid in candidates_by_id
-    ][:QUICK_RATE_BATCH_SIZE]
+    if not remaining and skipped:
+        # All catalog movies were visited; recycle skipped films for infinite browsing.
+        skipped = set()
+        st.session_state[QUICK_RATE_SKIPPED_KEY] = set()
+        recycled_ids = [
+            mid for mid in pinned_ids if mid not in rated_or_saved and mid in known_movies
+        ]
+        for mid in known_movies:
+            if mid not in rated_or_saved and mid not in pinned_set:
+                pinned_ids.append(mid)
+                pinned_set.add(mid)
+                recycled_ids.append(mid)
+        remaining = recycled_ids
+
+    state["stage_index"] = stage_index
+    state["pinned_ids"] = pinned_ids
+    state["movies_by_id"] = known_movies
+    st.session_state[QUICK_RATE_ORDER_KEY] = state
+
+    queue = [known_movies[mid] for mid in remaining[:QUICK_RATE_BATCH_SIZE]]
     if not queue:
-        if skipped:
-            st.info("You’ve skipped all suggested films in this genre set.")
-            if st.button("Reset skipped films", key="onboarding_quick_rate_reset"):
-                st.session_state[QUICK_RATE_SKIPPED_KEY] = set()
-                st.session_state.pop(QUICK_RATE_ORDER_KEY, None)
-                st.rerun()
+        st.info("You’ve rated or saved every movie in the catalog.")
         return
 
     selected_set = set(selected_genres)
