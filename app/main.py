@@ -226,64 +226,72 @@ header[data-testid="stHeader"] {
 }
 /* Vertical sidebar navigation rows (equal full-width buttons, 36px height, 4px gap) */
 .st-key-film_navigation,
-.st-key-film_navigation > div,
-.st-key-film_navigation [data-testid="stRadio"] {
+.st-key-film_navigation [data-testid="stVerticalBlock"],
+.st-key-film_navigation [data-testid="stElementContainer"] {
     width: 100% !important;
     align-items: stretch !important;
 }
-.st-key-film_navigation [role="radiogroup"] {
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: stretch !important;
-    gap: 4px;
-    width: 100% !important;
-    padding: 0;
-    margin: 0;
-    border: 0;
-    background: transparent;
+.st-key-film_navigation [data-testid="stVerticalBlock"] {
+    gap: 4px !important;
 }
-.st-key-film_navigation [role="radiogroup"] label {
-    margin: 0 !important;
+.st-key-film_navigation button {
     width: 100% !important;
     min-width: 100% !important;
     max-width: 100% !important;
+    height: 36px !important;
+    min-height: 36px !important;
     box-sizing: border-box !important;
-    height: 36px;
-    min-height: 36px;
-    border-radius: 8px;
-    padding: 6px 10px !important;
-    color: #a3a9b8;
-    font-size: 14px;
-    font-weight: 400;
+    justify-content: flex-start !important;
+    text-align: left !important;
+    padding: 6px 12px !important;
+    border-radius: 8px !important;
+    background: transparent !important;
+    border: 1px solid transparent !important;
+    box-shadow: none !important;
+    color: #a3a9b8 !important;
+    font-size: 14px !important;
+    font-weight: 400 !important;
+    transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+.st-key-film_navigation button::before {
+    content: "";
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: transparent;
+    margin-right: 10px;
+    flex-shrink: 0;
+}
+.st-key-film_navigation button > div,
+.st-key-film_navigation button [data-testid="stMarkdownContainer"] {
     display: flex !important;
     align-items: center !important;
-    transition: background-color 140ms cubic-bezier(0.22, 1, 0.36, 1), color 140ms cubic-bezier(0.22, 1, 0.36, 1);
+    justify-content: flex-start !important;
+    width: 100% !important;
+    text-align: left !important;
 }
-.st-key-film_navigation [role="radiogroup"] label:hover {
-    background: #11141c;
-    color: #eef0f5;
+.st-key-film_navigation button p {
+    margin: 0 !important;
+    color: inherit !important;
+    font-size: 14px !important;
+    font-weight: inherit !important;
+    text-align: left !important;
 }
-.st-key-film_navigation [role="radiogroup"] label:has(input:checked) {
-    background: #1a1e28;
-    color: #eef0f5;
-    font-weight: 500;
-    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
-}
-.st-key-film_navigation [role="radiogroup"] label:focus-within {
-    outline: 2px solid #4e9af1;
-    outline-offset: 1px;
-}
-.st-key-film_navigation [role="radiogroup"] label > div:first-child {
-    display: none !important;
-}
-.st-key-film_navigation [role="radiogroup"] label p {
-    margin: 0;
-    color: inherit;
-    font-size: 14px;
-}
-.st-key-film_navigation [role="radiogroup"] label:has(input:checked) p {
+.st-key-film_navigation button:hover {
+    background: #11141c !important;
+    border-color: rgba(238, 240, 245, 0.06) !important;
     color: #eef0f5 !important;
-    font-weight: 500;
+}
+.st-key-film_navigation [class*="st-key-nav_item_"][class*="_active"] button,
+.st-key-film_navigation [class*="st-key-nav_item_"][class*="_active"] button:hover {
+    background: #1a1e28 !important;
+    border: 1px solid rgba(238, 240, 245, 0.1) !important;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+    color: #eef0f5 !important;
+    font-weight: 500 !important;
+}
+.st-key-film_navigation [class*="st-key-nav_item_"][class*="_active"] button::before {
+    background: #4e9af1;
 }
 /* Primary (off-white on dark) & secondary (raised hairline) buttons */
 button[kind="primary"],
@@ -2492,18 +2500,23 @@ def main() -> None:
             return f"My Ratings · {len(ratings)}"
         return option
 
+    page = st.session_state[PAGE_KEY]
+
     with st.sidebar:
         render_sidebar_brand()
         st.html('<p class="sidebar-section-label">Library</p>')
         with st.container(key="film_navigation"):
-            page = st.radio(
-                "Navigate",
-                PAGES,
-                key=PAGE_KEY,
-                horizontal=False,
-                label_visibility="collapsed",
-                format_func=_format_nav,
-            )
+            for option in PAGES:
+                slug = option.lower().replace(" ", "_")
+                state_suffix = "active" if page == option else "idle"
+                with st.container(key=f"nav_item_{slug}_{state_suffix}"):
+                    st.button(
+                        _format_nav(option),
+                        key=f"nav_btn_{slug}",
+                        use_container_width=True,
+                        on_click=go_to,
+                        args=(option,),
+                    )
 
     if page == "Rate Movies":
         render_onboarding(client, genres, ratings)
