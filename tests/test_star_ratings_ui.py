@@ -248,7 +248,6 @@ def _run_onboarding_page() -> None:
 def test_onboarding_uses_star_feedback_instead_of_selectbox(tmp_path, monkeypatch):
     store = UserStore(tmp_path / "onboarding.sqlite3")
     app.dependency_overrides[get_user_store] = lambda: store
-    app_main.catalog_for_rating.clear()
     try:
         token = _seed_user(store, "alice", "alice-secret-password", ["Action"], {})
         adapter = _FastAPISessionAdapter(TestClient(app))
@@ -261,14 +260,15 @@ def test_onboarding_uses_star_feedback_instead_of_selectbox(tmp_path, monkeypatc
         )
         monkeypatch.setattr(
             RecommenderAPIClient,
-            "get_rating_options",
-            lambda self, genres, per_genre=200: {
+            "search_catalog",
+            lambda self, query, limit=10: {
                 "movies": [
                     {"movie_id": 101, "title": "Star Film One (1999)", "genres": ["Action"]},
                     {"movie_id": 102, "title": "Star Film Two (2000)", "genres": ["Comedy"]},
                 ]
             },
         )
+        monkeypatch.setattr(app_main, "load_recommendation_grid", lambda: None)
         monkeypatch.setattr(app_main, "alternate_poster", lambda movie: None)
 
         at = AppTest.from_function(_run_onboarding_page)
@@ -280,27 +280,21 @@ def test_onboarding_uses_star_feedback_instead_of_selectbox(tmp_path, monkeypatc
 
         assert not at.exception
         assert not at.selectbox
+        # Multi-title batch picker is removed; only genre preferences multiselect remains.
+        assert [ms.label for ms in at.multiselect] == ["Genres you enjoy"]
 
-        movie_picker = next(ms for ms in at.multiselect if ms.key == "onboarding_movies:0:Action")
-        movie_picker.select(101).run()
+        # Searching shows star feedback (no selectbox) and clicking 4th star saves rating 4.
+        at.text_input[0].input("Star Film").run()
         assert not at.exception
         assert not at.selectbox
-
-        # Submitting without selecting a star warns and does not save.
-        next(btn for btn in at.button if btn.label == "Save ratings").click().run()
-        assert any("Enter a rating for every selected movie." in w.value for w in at.warning)
-
-        # Selecting 4th star (index 3) saves rating 4.
-        star_widget = next(fb for fb in at.feedback if fb.key == "onboarding_rating:0:Action:101")
-        star_widget.set_value(3)
-        next(btn for btn in at.button if btn.label == "Save ratings").click().run()
+        star_widget = next(fb for fb in at.feedback if fb.key == "onboarding_search_rating:101")
+        star_widget.set_value(3).run()
         assert not at.exception
 
         _, profile = store.login_user("alice", "alice-secret-password")
         saved = onboarding_auth.ratings_list_to_map(profile["ratings"])
         assert saved[101] == {"title": "Star Film One (1999)", "rating": 4}
     finally:
-        app_main.catalog_for_rating.clear()
         app.dependency_overrides.clear()
 
 

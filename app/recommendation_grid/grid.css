@@ -545,6 +545,242 @@
   font-size:11.5px;
 }
 
+/* Quick-Rate Card (Rate Movies — 1 film at a time with instant advance) */
+.qr-section {
+  margin:12px 0 8px;
+}
+.qr-header {
+  display:flex;
+  align-items:baseline;
+  justify-content:space-between;
+  gap:16px;
+  flex-wrap:wrap;
+  margin:0 0 12px;
+}
+.qr-header h2 {
+  margin:0;
+  font-size:16px;
+  font-weight:500;
+  line-height:22px;
+  color:#eef0f5;
+}
+.qr-card {
+  display:grid;
+  grid-template-columns:192px minmax(0,1fr) 264px;
+  gap:28px;
+  align-items:center;
+  background:#11141c;
+  border:1px solid rgba(238,240,245,0.1);
+  border-radius:16px;
+  padding:24px 28px;
+}
+.qr-poster {
+  width:192px;
+  border-radius:8px;
+  border:1px solid rgba(238,240,245,0.1);
+}
+.qr-info {
+  display:flex;
+  flex-direction:column;
+  gap:10px;
+  min-width:0;
+}
+.qr-info h3 {
+  margin:0;
+  font-size:clamp(1.5rem,2.4vw,2rem);
+  font-weight:500;
+  line-height:1.12;
+  letter-spacing:-0.02em;
+  color:#eef0f5;
+}
+.qr-info p { margin:0; }
+.qr-cast {
+  font-size:12.5px;
+  line-height:1.45;
+  color:#7a8296;
+}
+.qr-cast strong { color:#a3a9b8; font-weight:500; }
+.qr-stream {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  font-size:12.5px;
+  color:#a3a9b8;
+}
+.qr-actions {
+  border-left:1px solid rgba(238,240,245,0.08);
+  padding-left:24px;
+  display:flex;
+  flex-direction:column;
+  gap:14px;
+  align-self:stretch;
+  justify-content:center;
+}
+.qr-star-box {
+  margin-top:6px;
+  background:#0b0d14;
+  border:1px solid rgba(238,240,245,0.08);
+  border-radius:10px;
+  padding:12px;
+}
+.qr-stars-row {
+  display:flex;
+  justify-content:space-between;
+  align-items:center;
+  gap:6px;
+  margin-bottom:8px;
+}
+.qr-star-btn {
+  width:36px;
+  height:36px;
+  border-radius:8px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  padding:0;
+  background:#141822;
+  border:1px solid rgba(238,240,245,0.08);
+  color:#4b5368;
+  transition:color 140ms cubic-bezier(0.22,1,0.36,1),border-color 140ms cubic-bezier(0.22,1,0.36,1),background-color 140ms cubic-bezier(0.22,1,0.36,1),transform 120ms cubic-bezier(0.22,1,0.36,1);
+}
+.qr-star-btn svg { width:18px; height:18px; display:block; }
+.qr-star-btn.is-lit {
+  color:#79b4f8;
+  border-color:rgba(78,154,241,0.45);
+  background:rgba(78,154,241,0.12);
+}
+.qr-star-btn:active { transform:scale(0.95); }
+.qr-star-hint {
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:8px;
+  font-size:11.5px;
+  line-height:16px;
+  color:#7a8296;
+  white-space:nowrap;
+}
+.qr-star-hint strong {
+  color:#4e9af1;
+  font-weight:500;
+}
+.qr-btn-stack {
+  display:flex;
+  flex-direction:column;
+  gap:8px;
+}
+.qr-btn-primary {
+  width:100%;
+  height:38px;
+  border-radius:8px;
+  background:#eef0f5;
+  border:1px solid #eef0f5;
+  color:#0b0d14;
+  font-size:13.5px;
+  font-weight:500;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  transition:background-color 140ms cubic-bezier(0.22,1,0.36,1),transform 120ms cubic-bezier(0.22,1,0.36,1);
+}
+.qr-btn-primary:hover { background:#ffffff; border-color:#ffffff; }
+.qr-btn-primary:active { transform:scale(0.98); }
+.qr-btn-full { width:100%; height:38px; }
+.qr-btn-ghost {
+  width:100%;
+  height:34px;
+  border-radius:8px;
+  background:transparent;
+  border:1px solid rgba(238,240,245,0.08);
+  color:#a3a9b8;
+  font-size:12.5px;
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  transition:border-color 140ms cubic-bezier(0.22,1,0.36,1),color 140ms cubic-bezier(0.22,1,0.36,1);
+}
+.qr-btn-ghost:hover { border-color:rgba(238,240,245,0.2); color:#eef0f5; }
+.qr-queue {
+  margin-top:12px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:12px;
+  flex-wrap:wrap;
+  padding:10px 14px;
+  background:#0e1118;
+  border:1px solid rgba(238,240,245,0.06);
+  border-radius:10px;
+}
+.qr-queue-left {
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex-wrap:wrap;
+  min-width:0;
+}
+.qr-thumbs {
+  display:flex;
+  align-items:center;
+  gap:8px;
+  flex-wrap:wrap;
+}
+.qr-thumb {
+  display:inline-flex;
+  align-items:center;
+  gap:7px;
+  background:#141822;
+  border:1px solid rgba(238,240,245,0.08);
+  border-radius:6px;
+  padding:3px 9px 3px 3px;
+  font-size:12px;
+  color:#a3a9b8;
+  max-width:190px;
+  transition:border-color 140ms cubic-bezier(0.22,1,0.36,1),color 140ms cubic-bezier(0.22,1,0.36,1);
+}
+.qr-thumb:hover { border-color:rgba(238,240,245,0.22); color:#eef0f5; }
+.qr-thumb img {
+  width:20px;
+  height:30px;
+  border-radius:4px;
+  object-fit:cover;
+  display:block;
+  flex-shrink:0;
+}
+.qr-thumb span {
+  overflow:hidden;
+  text-overflow:ellipsis;
+  white-space:nowrap;
+}
+.qr-shuffle-btn {
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  padding:5px 10px;
+  border-radius:6px;
+  border:1px solid rgba(238,240,245,0.08);
+  background:transparent;
+  color:#a3a9b8;
+  font-size:12px;
+  transition:border-color 140ms cubic-bezier(0.22,1,0.36,1),color 140ms cubic-bezier(0.22,1,0.36,1);
+}
+.qr-shuffle-btn:hover { border-color:rgba(238,240,245,0.22); color:#eef0f5; }
+.qr-empty {
+  background:#11141c;
+  border:1px solid rgba(238,240,245,0.08);
+  border-radius:14px;
+  padding:24px;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  gap:16px;
+  flex-wrap:wrap;
+  color:#a3a9b8;
+  font-size:14px;
+}
+.qr-empty p { margin:0; }
+
 /* Accessible Movie Details Modal — Dark Ink surface + 8% hairline */
 .modal-backdrop {
   position:fixed;
@@ -659,6 +895,19 @@
 }
 @media(max-width:900px) {
   .poster-grid { grid-template-columns:repeat(3, minmax(0, 1fr)); }
+  .qr-card {
+    grid-template-columns:150px minmax(0,1fr);
+    gap:20px;
+    padding:20px;
+  }
+  .qr-poster { width:150px; }
+  .qr-actions {
+    grid-column:1 / -1;
+    border-left:0;
+    border-top:1px solid rgba(238,240,245,0.08);
+    padding-left:0;
+    padding-top:16px;
+  }
   .feature {
     grid-template-columns:150px minmax(0,1fr);
     gap:20px;
@@ -678,6 +927,8 @@
 }
 @media(max-width:640px) {
   .poster-grid { grid-template-columns:repeat(2, minmax(0, 1fr)); gap:10px; }
+  .qr-card { grid-template-columns:1fr; padding:18px; gap:16px; }
+  .qr-poster { width:150px; margin:0 auto; }
   .feature { grid-template-columns:1fr; }
   .feature .movie-art { width:160px; margin:0 auto; }
   .rail { grid-auto-columns: min(72%, 215px); }
