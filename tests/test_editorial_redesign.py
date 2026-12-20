@@ -98,17 +98,18 @@ def test_split_screen_login_and_footer_credits_render_cleanly(tmp_path, monkeypa
     app.dependency_overrides[get_user_store] = lambda: store
     try:
         adapter = _FastAPISessionAdapter(TestClient(app))
-        monkeypatch.setattr(
-            onboarding_auth,
-            "get_api_client",
-            lambda *, base_url=None, token=None: RecommenderAPIClient(
+
+        def _make_client(*, base_url=None, token=None):
+            return RecommenderAPIClient(
                 "http://backend:8000",
                 session=adapter,
                 token=token
                 if token is not None
                 else onboarding_auth.st.session_state.get(onboarding_auth.AUTH_TOKEN_KEY),
-            ),
-        )
+            )
+
+        monkeypatch.setattr(onboarding_auth, "get_api_client", _make_client)
+        monkeypatch.setattr(app_main, "get_api_client", _make_client)
 
         at = AppTest.from_function(_run_login_and_footer)
         at.run()
@@ -256,17 +257,18 @@ def test_my_ratings_renders_taste_profile_section(tmp_path, monkeypatch):
         store.save_rating(profile["id"], 10, 5, "Toy Action (1995)")
         store.save_rating(profile["id"], 20, 4, "Space Drama (2016)")
         adapter = _FastAPISessionAdapter(TestClient(app))
-        monkeypatch.setattr(
-            onboarding_auth,
-            "get_api_client",
-            lambda *, base_url=None, token=None: RecommenderAPIClient(
+
+        def _make_client(*, base_url=None, token=None):
+            return RecommenderAPIClient(
                 "http://backend:8000",
                 session=adapter,
                 token=token
                 if token is not None
                 else onboarding_auth.st.session_state.get(onboarding_auth.AUTH_TOKEN_KEY),
-            ),
-        )
+            )
+
+        monkeypatch.setattr(onboarding_auth, "get_api_client", _make_client)
+        monkeypatch.setattr(app_main, "get_api_client", _make_client)
         monkeypatch.setattr(
             RecommenderAPIClient,
             "get_catalog_movies",
@@ -316,7 +318,7 @@ def test_sidebar_toggle_css_is_always_visible_on_left_and_collapses_cleanly():
     assert "justify-content: flex-start !important;" in style
     assert '[data-testid="stSidebarHeader"] [data-testid="stLogoSpacer"]' in style
     assert "visibility: visible !important;" in style
-    assert '.st-key-film_navigation [data-testid="stRadio"]' in style
+    assert ".st-key-film_navigation button" in style
     assert "align-items: stretch !important;" in style
     assert "min-width: 100% !important;" in style
 
@@ -455,3 +457,92 @@ def test_search_watchlist_and_my_ratings_mount_unified_five_column_grid(monkeypa
     assert mr_data["movies"][0]["can_delete"] is True
     assert mr_data["movies"][0]["stamp_label"] == "5/5 · pred 4.6"
     assert deleted_ratings == [1]
+
+
+def _run_full_app_for_nav_test() -> None:
+    from app.main import main
+
+    main()
+
+
+def test_back_to_back_deletes_on_my_ratings_keep_user_on_my_ratings(tmp_path, monkeypatch):
+    store = UserStore(tmp_path / "b2b_delete.sqlite3")
+    app.dependency_overrides[get_user_store] = lambda: store
+    app_main.community_metadata.clear()
+    try:
+        token, profile = store.register_user("b2buser", "b2b-secret-password")
+        initial_ratings = {
+            10: {"title": "Film Alpha (1995)", "rating": 5},
+            20: {"title": "Film Beta (1998)", "rating": 4},
+            30: {"title": "Film Gamma (2001)", "rating": 3},
+            40: {"title": "Film Delta (2004)", "rating": 5},
+        }
+        for mid, entry in initial_ratings.items():
+            store.save_rating(profile["id"], mid, entry["rating"], entry["title"])
+
+        adapter = _FastAPISessionAdapter(TestClient(app))
+
+        def _make_client(*, base_url=None, token=None):
+            return RecommenderAPIClient(
+                "http://backend:8000",
+                session=adapter,
+                token=token
+                if token is not None
+                else onboarding_auth.st.session_state.get(onboarding_auth.AUTH_TOKEN_KEY),
+            )
+
+        monkeypatch.setattr(onboarding_auth, "get_api_client", _make_client)
+        monkeypatch.setattr(app_main, "get_api_client", _make_client)
+        monkeypatch.setattr(app_main, "load_recommendation_grid", lambda: None)
+        monkeypatch.setattr(app_main, "render_dashboard", lambda *args, **kwargs: None)
+        monkeypatch.setattr(
+            RecommenderAPIClient,
+            "get_catalog_movies",
+            lambda self, movie_ids, region=None: {"movies": []},
+        )
+
+        at = AppTest.from_function(_run_full_app_for_nav_test)
+        at.session_state[onboarding_auth.AUTH_KEY] = "b2buser"
+        at.session_state[onboarding_auth.AUTH_TOKEN_KEY] = token
+        at.session_state[onboarding_auth.GENRES_KEY] = ["Action"]
+        at.session_state[onboarding_auth.RATINGS_KEY] = dict(initial_ratings)
+        at.session_state[onboarding_auth.WATCHLIST_KEY] = {}
+        at.run()
+
+        assert not at.exception
+        assert at.session_state[app_main.PAGE_KEY] == "Recommendations"
+
+        # Navigate to My Ratings via sidebar nav button.
+        next(btn for btn in at.sidebar.button if btn.key == "nav_btn_my_ratings").click().run()
+        assert not at.exception
+        assert at.session_state[app_main.PAGE_KEY] == "My Ratings"
+        assert next(b for b in at.sidebar.button if b.key == "nav_btn_my_ratings").label == (
+            "My Ratings · 4"
+        )
+
+        # Delete first rating -> must stay on My Ratings with updated badge count.
+        next(btn for btn in at.button if btn.key == "onboarding_delete_rating:10").click().run()
+        assert not at.exception
+        assert at.session_state[app_main.PAGE_KEY] == "My Ratings"
+        assert set(at.session_state[onboarding_auth.RATINGS_KEY]) == {20, 30, 40}
+        assert next(b for b in at.sidebar.button if b.key == "nav_btn_my_ratings").label == (
+            "My Ratings · 3"
+        )
+
+        # Delete second rating back-to-back -> must STILL stay on My Ratings!
+        next(btn for btn in at.button if btn.key == "onboarding_delete_rating:20").click().run()
+        assert not at.exception
+        assert at.session_state[app_main.PAGE_KEY] == "My Ratings"
+        assert set(at.session_state[onboarding_auth.RATINGS_KEY]) == {30, 40}
+        assert next(b for b in at.sidebar.button if b.key == "nav_btn_my_ratings").label == (
+            "My Ratings · 2"
+        )
+
+        # Delete third rating back-to-back -> still stays on My Ratings!
+        next(btn for btn in at.button if btn.key == "onboarding_delete_rating:30").click().run()
+        assert not at.exception
+        assert at.session_state[app_main.PAGE_KEY] == "My Ratings"
+        assert set(at.session_state[onboarding_auth.RATINGS_KEY]) == {40}
+    finally:
+        app_main.community_metadata.clear()
+        app.dependency_overrides.clear()
