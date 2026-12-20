@@ -246,9 +246,12 @@ class RecommenderAPIClient:
         self,
         genres: list[str],
         per_genre: int = 25,
+        region: str | None = None,
     ) -> dict[str, Any]:
         params: list[tuple[str, Any]] = [("genres", genre) for genre in genres]
         params.append(("per_genre", int(per_genre)))
+        if region is not None:
+            params.append(("region", region))
         return self._request("GET", "/catalog/options", params=params).json()
 
     def search_catalog(

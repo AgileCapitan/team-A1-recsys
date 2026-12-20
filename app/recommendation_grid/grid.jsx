@@ -75,6 +75,20 @@ function TrashIcon() {
   );
 }
 
+function ShuffleIcon() {
+  return (
+    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+      <path
+        d="M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5"
+        stroke="currentColor"
+        strokeWidth="1.6"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
 function formatIndex(rank) {
   const num = Number(rank);
   if (!Number.isFinite(num) || num < 1) return "#00";
@@ -852,7 +866,264 @@ export function CardGrid({
   );
 }
 
-function GridApp({ data, onRate, onToggleWatchlist, onDeleteRating }) {
+export function QuickRateCard({
+  movies,
+  totalInBatch,
+  onRate,
+  onToggleWatchlist,
+  onSkip,
+  onShuffle,
+  onInspect,
+}) {
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [hoveredStar, setHoveredStar] = useState(0);
+  const [failedSources, setFailedSources] = useState([]);
+  const [dismissedIds, setDismissedIds] = useState([]);
+
+  const visibleMovies = movies.filter((m) => !dismissedIds.includes(m.movie_id));
+  const safeIndex = visibleMovies.length > 0 ? activeIndex % visibleMovies.length : 0;
+  const movie = visibleMovies[safeIndex] || null;
+
+  useEffect(() => {
+    setActiveIndex(0);
+    setHoveredStar(0);
+    setDismissedIds([]);
+  }, [movies.map((m) => m.movie_id).join(",")]);
+
+  useEffect(() => {
+    setHoveredStar(0);
+    setFailedSources([]);
+  }, [movie?.movie_id]);
+
+  if (!movie) {
+    return (
+      <section className="qr-section" aria-label="Quick rate">
+        <div className="qr-empty">
+          <p>You've gone through this batch of films.</p>
+          {onShuffle && (
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={() => onShuffle({ nonce: Date.now() })}
+            >
+              <ShuffleIcon />
+              <span>Load new batch</span>
+            </button>
+          )}
+        </div>
+      </section>
+    );
+  }
+
+  const poster = [movie.poster, movie.alternate_poster].find(
+    (url) => url && !failedSources.includes(url),
+  );
+  const cleanTitle = stripYearSuffix(movie.title);
+  const year = extractYear(movie);
+  const directors = (movie.directors || []).filter(Boolean).slice(0, 2);
+  const cast = (movie.cast || []).filter(Boolean).slice(0, 3);
+  const overview = typeof movie.overview === "string" ? movie.overview.trim() : "";
+  const { streamProviders, rentBuyProviders } = extractStreaming(movie);
+  const metaParts = [
+    year,
+    (movie.genres || []).slice(0, 3).join(", ") || null,
+    movie.runtime_minutes ? `${movie.runtime_minutes} min` : null,
+    directors.length > 0 ? `Dir. ${directors.join(", ")}` : null,
+  ].filter(Boolean);
+  const matchedLabel =
+    movie.matched_genres?.length > 0
+      ? ` · Matches ${movie.matched_genres.slice(0, 2).join(", ")}`
+      : "";
+  const streamText =
+    streamProviders.length > 0
+      ? `Stream on ${streamProviders.slice(0, 3).join(", ")}`
+      : rentBuyProviders.length > 0
+        ? `Rent or buy on ${rentBuyProviders.slice(0, 2).join(", ")}`
+        : null;
+
+  const totalCount = Math.max(visibleMovies.length, Number(totalInBatch) || visibleMovies.length);
+  const displayPos = safeIndex + 1;
+  const upcoming = [];
+  for (let offset = 1; offset <= Math.min(3, visibleMovies.length - 1); offset += 1) {
+    upcoming.push({
+      movie: visibleMovies[(safeIndex + offset) % visibleMovies.length],
+      idx: (safeIndex + offset) % visibleMovies.length,
+    });
+  }
+
+  function advanceWithDismiss(movieId) {
+    setDismissedIds((prev) => (prev.includes(movieId) ? prev : [...prev, movieId]));
+    setHoveredStar(0);
+  }
+
+  return (
+    <section className="qr-section" aria-label="Quick rate">
+      <div className="qr-header">
+        <h2>Quick rate</h2>
+        <span className="shelf-desc">
+          Don't know what to search? Rate films you've seen or skip to the next one
+        </span>
+      </div>
+
+      <article className="qr-card">
+        <div className="movie-art qr-poster">
+          <button
+            type="button"
+            className="movie-art-trigger"
+            aria-label={`Inspect details for ${movie.title}`}
+            onClick={() => onInspect?.(movie)}
+          >
+            {poster ? (
+              <img
+                src={poster}
+                alt=""
+                loading="eager"
+                onError={() => setFailedSources((prev) => [...prev, poster])}
+              />
+            ) : (
+              <div className="cover" aria-label="Illustrated title cover">
+                <span>{cleanTitle}</span>
+              </div>
+            )}
+          </button>
+        </div>
+
+        <div className="qr-info">
+          <span className="feature-kicker">
+            Quick rate · {formatIndex(displayPos)} of {totalCount}
+            {matchedLabel}
+          </span>
+          <h3>{cleanTitle}</h3>
+          {metaParts.length > 0 && <p className="hero-meta">{metaParts.join(" · ")}</p>}
+          {overview && <p className="movie-overview">{overview}</p>}
+          {cast.length > 0 && (
+            <p className="qr-cast">
+              <strong>Cast:</strong> {cast.join(", ")}
+            </p>
+          )}
+          {streamText && (
+            <div className="qr-stream">
+              <span className="service-dot" aria-hidden="true" />
+              <span>{streamText}</span>
+            </div>
+          )}
+        </div>
+
+        <div className="qr-actions">
+          <div>
+            <div className="ledger-label">Seen it? Click a star to rate &amp; advance</div>
+            <div
+              className="qr-star-box"
+              role="radiogroup"
+              aria-label={`Quick rate ${movie.title}`}
+              onMouseLeave={() => setHoveredStar(0)}
+            >
+              <div className="qr-stars-row">
+                {STAR_VALUES.map((value) => {
+                  const lit = hoveredStar > 0 && value <= hoveredStar;
+                  return (
+                    <button
+                      key={value}
+                      type="button"
+                      role="radio"
+                      aria-checked="false"
+                      aria-label={`Rate ${movie.title} ${value} out of 5 stars`}
+                      title={`${value} / 5`}
+                      className={lit ? "qr-star-btn is-lit" : "qr-star-btn"}
+                      onMouseEnter={() => setHoveredStar(value)}
+                      onFocus={() => setHoveredStar(value)}
+                      onBlur={() => setHoveredStar(0)}
+                      onClick={() => {
+                        advanceWithDismiss(movie.movie_id);
+                        onRate({ movie_id: movie.movie_id, rating: value });
+                      }}
+                    >
+                      <StarIcon filled={lit} />
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="qr-star-hint mono-figure">
+                <span>{hoveredStar > 0 ? `${hoveredStar} / 5` : "Tap 1–5 ★"}</span>
+                <strong>{hoveredStar > 0 ? "Saves & next →" : "Instant save"}</strong>
+              </div>
+            </div>
+          </div>
+
+          <div className="qr-btn-stack">
+            <button
+              type="button"
+              className="qr-btn-primary"
+              onClick={() => {
+                advanceWithDismiss(movie.movie_id);
+                onToggleWatchlist({
+                  movie_id: movie.movie_id,
+                  title: movie.title,
+                  action: "add",
+                });
+              }}
+            >
+              <BookmarkIcon filled={false} />
+              <span>+ Watchlist &amp; next</span>
+            </button>
+            <button
+              type="button"
+              className="btn-secondary qr-btn-full"
+              onClick={() => {
+                advanceWithDismiss(movie.movie_id);
+                onSkip?.({ movie_id: movie.movie_id });
+              }}
+            >
+              Haven't seen · Skip →
+            </button>
+            <button
+              type="button"
+              className="qr-btn-ghost"
+              onClick={() => onInspect?.(movie)}
+            >
+              Inspect full details
+            </button>
+          </div>
+        </div>
+      </article>
+
+      <div className="qr-queue">
+        <div className="qr-queue-left">
+          <span className="ledger-label">Up next</span>
+          <div className="qr-thumbs">
+            {upcoming.map(({ movie: nextMovie, idx }) => {
+              const thumbPoster = nextMovie.poster || nextMovie.alternate_poster;
+              return (
+                <button
+                  key={nextMovie.movie_id}
+                  type="button"
+                  className="qr-thumb"
+                  onClick={() => setActiveIndex(idx)}
+                  title={`Jump to ${nextMovie.title}`}
+                >
+                  {thumbPoster && <img src={thumbPoster} alt="" loading="lazy" />}
+                  <span>{stripYearSuffix(nextMovie.title)}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+        {onShuffle && (
+          <button
+            type="button"
+            className="qr-shuffle-btn"
+            onClick={() => onShuffle({ nonce: Date.now() })}
+          >
+            <ShuffleIcon />
+            <span>New batch</span>
+          </button>
+        )}
+      </div>
+    </section>
+  );
+}
+
+function GridApp({ data, onRate, onToggleWatchlist, onDeleteRating, onSkip, onShuffle }) {
   const [selectedId, setSelectedId] = useState(null);
   const movies = data?.movies ?? [];
   const selectedMovie =
@@ -867,6 +1138,29 @@ function GridApp({ data, onRate, onToggleWatchlist, onDeleteRating }) {
   }, [selectedId, selectedMovie]);
 
   const handleInspect = (movie) => setSelectedId(movie.movie_id);
+
+  if (data?.layout === "quick_rate") {
+    return (
+      <>
+        <QuickRateCard
+          movies={movies}
+          totalInBatch={data.total_in_batch}
+          onRate={onRate}
+          onToggleWatchlist={onToggleWatchlist}
+          onSkip={onSkip}
+          onShuffle={onShuffle}
+          onInspect={handleInspect}
+        />
+        <MovieDetailModal
+          movie={selectedMovie}
+          onClose={() => setSelectedId(null)}
+          onRate={onRate}
+          onToggleWatchlist={onToggleWatchlist}
+          onDeleteRating={onDeleteRating}
+        />
+      </>
+    );
+  }
 
   if (data?.layout === "grid") {
     return (
@@ -959,12 +1253,16 @@ export default function render({ parentElement, data, setTriggerValue }) {
   const onRate = (rating) => setTriggerValue("rating", rating);
   const onToggleWatchlist = (payload) => setTriggerValue("watchlist", payload);
   const onDeleteRating = (payload) => setTriggerValue("delete_rating", payload);
+  const onSkip = (payload) => setTriggerValue("skip", payload);
+  const onShuffle = (payload) => setTriggerValue("shuffle", payload);
   root.render(
     <GridApp
       data={data}
       onRate={onRate}
       onToggleWatchlist={onToggleWatchlist}
       onDeleteRating={onDeleteRating}
+      onSkip={onSkip}
+      onShuffle={onShuffle}
     />,
   );
 }

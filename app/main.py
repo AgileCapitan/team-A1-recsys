@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import random
 import re
 from base64 import b64encode
 from html import escape
@@ -61,8 +62,8 @@ except ModuleNotFoundError:  # When launched directly from app/
 
 BACKEND_URL = os.getenv("API_URL", "http://localhost:8000")
 MIN_RATINGS = 3
-RATINGS_PER_BATCH = 10
 DEFAULT_RECOMMENDATION_LIMIT = 20
+QUICK_RATE_BATCH_SIZE = 20
 SUPPORTED_REGIONS = ("DE", "AT", "CH", "US", "GB", "FR", "ES")
 DEFAULT_REGION = "DE"
 
@@ -72,6 +73,8 @@ GENRE_INPUT_KEY = "onboarding_genre_input"
 LIMIT_KEY = "onboarding_recommendation_limit"
 PENDING_RATING_KEY = "onboarding_pending_rating"
 SEARCH_QUERY_KEY = "onboarding_search_query"
+QUICK_RATE_SKIPPED_KEY = "onboarding_quick_rate_skipped"
+QUICK_RATE_SEED_KEY = "onboarding_quick_rate_seed"
 REGION_INPUT_KEY = "onboarding_region_input"
 PROVIDERS_INPUT_KEY = "onboarding_providers_input"
 PAGES = ("Recommendations", "Rate Movies", "Watchlist", "My Ratings")
@@ -1043,12 +1046,6 @@ def update_genres() -> None:
         st.session_state[GENRE_INPUT_KEY] = st.session_state.get(GENRES_KEY, [])
 
 
-@st.cache_data(ttl=300, max_entries=8, show_spinner=False)
-def catalog_for_rating(base_url: str, version: str, genres: tuple[str, ...], _client):
-    """The catalog is public and shared across accounts. Ratings stay session-specific."""
-    return _client.get_rating_options(genres=list(genres), per_genre=5000)["movies"]
-
-
 def render_watch_providers(movie: dict[str, Any]) -> None:
     """Render regional streaming availability and TMDB/JustWatch link when present."""
     wp = movie.get("watch_providers")
@@ -1245,6 +1242,201 @@ def render_catalog_search(
                             st.rerun()
 
 
+@st.cache_data(ttl=300, max_entries=16, show_spinner=False)
+def quick_rate_candidates(
+    base_url: str,
+    version: str,
+    genres: tuple[str, ...],
+    region: str,
+    _client: RecommenderAPIClient,
+) -> list[dict[str, Any]]:
+    """Fetch popular rateable films for the selected genres and region."""
+    response = _client.get_rating_options(genres=list(genres), per_genre=25, region=region)
+    if not isinstance(response, dict) or not isinstance(response.get("movies"), list):
+        return []
+    return [item for item in response["movies"] if isinstance(item, dict) and "movie_id" in item]
+
+
+def build_quick_rate_queue(
+    movies: list[dict[str, Any]],
+    selected_genres: list[str],
+    ratings: dict[int, dict[str, Any]],
+    watchlist: dict[int, dict[str, Any]],
+    skipped_ids: set[int],
+    *,
+    seed: int = 0,
+    limit: int = QUICK_RATE_BATCH_SIZE,
+) -> list[dict[str, Any]]:
+    """Filter out rated/watchlist/skipped films and interleave across selected genres."""
+    excluded = {int(mid) for mid in ratings} | {int(mid) for mid in watchlist} | set(skipped_ids)
+    deduped: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for movie in movies:
+        mid = int(movie["movie_id"])
+        if mid in excluded or mid in seen:
+            continue
+        seen.add(mid)
+        deduped.append(movie)
+
+    if selected_genres and len(selected_genres) > 1:
+        buckets: dict[str, list[dict[str, Any]]] = {genre: [] for genre in selected_genres}
+        overflow: list[dict[str, Any]] = []
+        for movie in deduped:
+            movie_genres = set(movie.get("genres") or [])
+            placed = False
+            for genre in selected_genres:
+                if genre in movie_genres:
+                    buckets[genre].append(movie)
+                    placed = True
+                    break
+            if not placed:
+                overflow.append(movie)
+        interleaved: list[dict[str, Any]] = []
+        max_len = max((len(items) for items in buckets.values()), default=0)
+        for idx in range(max_len):
+            for genre in selected_genres:
+                if idx < len(buckets[genre]):
+                    interleaved.append(buckets[genre][idx])
+        interleaved.extend(overflow)
+        pool = interleaved
+    else:
+        pool = deduped
+
+    if seed > 0 and len(pool) > 1:
+        rng = random.Random(seed)
+        pool = list(pool)
+        rng.shuffle(pool)
+
+    return pool[:limit]
+
+
+def render_quick_rate(
+    client: RecommenderAPIClient,
+    available_genres: list[str],
+    selected_genres: list[str],
+    ratings: dict[int, dict[str, Any]],
+    *,
+    model_version: str = "",
+) -> None:
+    """Render a 1-by-1 Quick-Rate Card when the search box is empty."""
+    component = load_recommendation_grid()
+    if component is None:
+        return
+
+    target_genres = tuple(selected_genres or available_genres)
+    if not target_genres:
+        return
+
+    active_region = (
+        st.session_state.get(REGION_INPUT_KEY)
+        or st.session_state.get(STREAMING_REGION_KEY)
+        or DEFAULT_REGION
+    )
+    if active_region not in SUPPORTED_REGIONS:
+        active_region = DEFAULT_REGION
+
+    try:
+        if isinstance(client, RecommenderAPIClient):
+            candidates = quick_rate_candidates(
+                client.base_url, model_version, target_genres, active_region, client
+            )
+        else:
+            raw = client.get_rating_options(
+                genres=list(target_genres), per_genre=25, region=active_region
+            )
+            candidates = (
+                [item for item in raw["movies"] if isinstance(item, dict) and "movie_id" in item]
+                if isinstance(raw, dict) and isinstance(raw.get("movies"), list)
+                else []
+            )
+    except APIError:
+        return
+
+    watchlist = st.session_state.get(WATCHLIST_KEY, {})
+    skipped_raw = st.session_state.get(QUICK_RATE_SKIPPED_KEY, set())
+    skipped: set[int] = {int(mid) for mid in skipped_raw}
+    seed = int(st.session_state.get(QUICK_RATE_SEED_KEY, 0))
+
+    queue = build_quick_rate_queue(
+        candidates,
+        selected_genres,
+        ratings,
+        watchlist,
+        skipped,
+        seed=seed,
+        limit=QUICK_RATE_BATCH_SIZE,
+    )
+    if not queue:
+        if skipped:
+            st.info("You’ve skipped all suggested films in this genre set.")
+            if st.button("Reset skipped films", key="onboarding_quick_rate_reset"):
+                st.session_state[QUICK_RATE_SKIPPED_KEY] = set()
+                st.session_state[QUICK_RATE_SEED_KEY] = seed + 1
+                st.rerun()
+        return
+
+    selected_set = set(selected_genres)
+    cards = []
+    movies_by_id: dict[int, dict[str, Any]] = {}
+    for rank, movie in enumerate(queue, start=1):
+        movie_id = int(movie["movie_id"])
+        movies_by_id[movie_id] = movie
+        card = _build_unified_grid_card(
+            movie,
+            rank=rank,
+            client=client,
+            user_rating=None,
+            in_watchlist=False,
+            can_watchlist=True,
+            stamp_label=f"#{rank:02d} of {len(queue)}",
+        )
+        card["matched_genres"] = [g for g in (movie.get("genres") or []) if g in selected_set]
+        cards.append(card)
+
+    result = _mount_recommendation_grid(
+        component,
+        key=f"quick_rate_card:{'|'.join(target_genres)}:{seed}",
+        data={
+            "layout": "quick_rate",
+            "total_in_batch": len(cards),
+            "movies": cards,
+        },
+    )
+
+    shuffle_event = getattr(result, "shuffle", None)
+    if isinstance(shuffle_event, dict):
+        st.session_state[QUICK_RATE_SEED_KEY] = seed + 1
+        st.rerun()
+
+    skip_event = getattr(result, "skip", None)
+    if isinstance(skip_event, dict):
+        skip_id = skip_event.get("movie_id")
+        if type(skip_id) is int and skip_id in movies_by_id and skip_id not in skipped:
+            skipped.add(skip_id)
+            st.session_state[QUICK_RATE_SKIPPED_KEY] = skipped
+            st.rerun()
+
+    if _handle_grid_watchlist_event(
+        getattr(result, "watchlist", None),
+        movies_by_id,
+        watchlist,
+        region=active_region,
+        client=client,
+    ):
+        st.rerun()
+
+    rating_event = getattr(result, "rating", None)
+    if isinstance(rating_event, dict):
+        mid, value = rating_event.get("movie_id"), rating_event.get("rating")
+        if type(mid) is int and type(value) is int and 1 <= value <= 5:
+            movie = movies_by_id.get(mid)
+            if movie and save_or_update_card_rating(
+                mid, str(movie["title"]), value, ratings, client=client
+            ):
+                st.session_state.pop(PENDING_RATING_KEY, None)
+                st.rerun()
+
+
 def render_onboarding(
     client: RecommenderAPIClient,
     genres: list[str],
@@ -1252,7 +1444,8 @@ def render_onboarding(
 ) -> None:
     st.html(
         '<header class="taste-header"><h1>Rate movies</h1>'
-        "<p>Search for films you’ve seen and add your ratings.</p></header>"
+        "<p>Search for a specific title, or flip through popular films below to calibrate your "
+        "taste.</p></header>"
     )
 
     try:
@@ -1272,12 +1465,17 @@ def render_onboarding(
         if GENRE_INPUT_KEY not in st.session_state:
             st.session_state[GENRE_INPUT_KEY] = [genre for genre in genres if genre in available]
 
-        selected = st.multiselect(
-            "Genres you enjoy",
-            options=available,
-            key=GENRE_INPUT_KEY,
-            on_change=update_genres,
-            help="Optional. Choose genres to narrow your recommendations. Movie search covers all genres.",
+        selected = list(
+            st.multiselect(
+                "Genres you enjoy",
+                options=available,
+                key=GENRE_INPUT_KEY,
+                on_change=update_genres,
+                help=(
+                    "Optional. Choose genres to tailor your recommendations and Quick rate deck. "
+                    "Movie search covers all genres."
+                ),
+            )
         )
 
     with progress_col.container(border=True, height="stretch"):
@@ -1290,59 +1488,14 @@ def render_onboarding(
     st.subheader("Search the movie catalog")
     render_catalog_search(client, ratings)
 
-    remaining = RATINGS_PER_BATCH
-    try:
-        movies = catalog_for_rating(
-            client.base_url, catalog.get("model_version", ""), tuple(available), client
+    if not st.session_state.get(SEARCH_QUERY_KEY, "").strip():
+        render_quick_rate(
+            client,
+            available,
+            selected,
+            ratings,
+            model_version=str(catalog.get("model_version", "")),
         )
-    except APIError as error:
-        st.error(f"Could not load movie choices. {error.detail}")
-    else:
-        options = {
-            int(movie["movie_id"]): movie
-            for movie in movies
-            if int(movie["movie_id"]) not in ratings
-        }
-
-        if not options:
-            st.info("You’ve rated all available movies.")
-        else:
-            batch = f"{len(ratings)}:" + "|".join(sorted(selected))
-            chosen = st.multiselect(
-                "Or pick multiple titles to rate at once",
-                options=list(options),
-                format_func=lambda movie_id: options[movie_id]["title"],
-                max_selections=remaining,
-                key=f"onboarding_movies:{batch}",
-            )
-
-            if chosen:
-                with st.form(f"onboarding_add:{batch}"):
-                    new_ratings: dict[int, dict[str, Any]] = {}
-
-                    for movie_id in chosen:
-                        title = options[movie_id]["title"]
-                        with render_poster(options[movie_id], client):
-                            st.markdown(f"**{title}**")
-                            render_movie_metadata(options[movie_id])
-                            selected_star = st.feedback(
-                                "stars",
-                                key=f"onboarding_rating:{batch}:{movie_id}",
-                            )
-                        if selected_star is not None:
-                            new_ratings[movie_id] = {
-                                "title": title,
-                                "rating": selected_star + 1,
-                            }
-
-                    submitted = st.form_submit_button("Save ratings", type="primary")
-
-                if submitted:
-                    if len(new_ratings) != len(chosen):
-                        st.warning("Enter a rating for every selected movie.")
-                    elif persist_new_ratings(new_ratings, client=client):
-                        st.session_state.pop(PENDING_RATING_KEY, None)
-                        st.rerun()
 
     if len(ratings) >= MIN_RATINGS:
         st.button(
@@ -1556,6 +1709,8 @@ def _mount_recommendation_grid(component, *, key: str, data: dict[str, Any]):
             on_rating_change=lambda: None,
             on_watchlist_change=lambda: None,
             on_delete_rating_change=lambda: None,
+            on_skip_change=lambda: None,
+            on_shuffle_change=lambda: None,
         )
     except TypeError:
         try:
@@ -1564,13 +1719,22 @@ def _mount_recommendation_grid(component, *, key: str, data: dict[str, Any]):
                 data=data,
                 on_rating_change=lambda: None,
                 on_watchlist_change=lambda: None,
+                on_delete_rating_change=lambda: None,
             )
         except TypeError:
-            return component(
-                key=key,
-                data=data,
-                on_rating_change=lambda: None,
-            )
+            try:
+                return component(
+                    key=key,
+                    data=data,
+                    on_rating_change=lambda: None,
+                    on_watchlist_change=lambda: None,
+                )
+            except TypeError:
+                return component(
+                    key=key,
+                    data=data,
+                    on_rating_change=lambda: None,
+                )
 
 
 def _handle_grid_watchlist_event(

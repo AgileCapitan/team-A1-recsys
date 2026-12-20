@@ -546,3 +546,118 @@ def test_back_to_back_deletes_on_my_ratings_keep_user_on_my_ratings(tmp_path, mo
     finally:
         app_main.community_metadata.clear()
         app.dependency_overrides.clear()
+
+
+def test_quick_rate_queue_interleaves_genres_and_excludes_rated_watchlist_skipped():
+    movies = [
+        {"movie_id": 1, "title": "Action 1 (2000)", "genres": ["Action"]},
+        {"movie_id": 2, "title": "Action 2 (2001)", "genres": ["Action"]},
+        {"movie_id": 3, "title": "Action 3 (2002)", "genres": ["Action"]},
+        {"movie_id": 4, "title": "SciFi 1 (2010)", "genres": ["Sci-Fi"]},
+        {"movie_id": 5, "title": "SciFi 2 (2014)", "genres": ["Sci-Fi"]},
+        {"movie_id": 6, "title": "Drama 1 (2018)", "genres": ["Drama"]},
+        {"movie_id": 7, "title": "Rated Film (1999)", "genres": ["Action"]},
+        {"movie_id": 8, "title": "Watchlisted Film (2005)", "genres": ["Sci-Fi"]},
+        {"movie_id": 9, "title": "Skipped Film (2008)", "genres": ["Drama"]},
+    ]
+    queue = app_main.build_quick_rate_queue(
+        movies,
+        ["Action", "Sci-Fi", "Drama"],
+        ratings={7: {"title": "Rated Film (1999)", "rating": 5}},
+        watchlist={8: {"movie_id": 8, "title": "Watchlisted Film (2005)"}},
+        skipped_ids={9},
+        seed=0,
+        limit=10,
+    )
+    ids = [m["movie_id"] for m in queue]
+    assert set(ids) == {1, 2, 3, 4, 5, 6}
+    # First three should interleave one per selected genre: Action, Sci-Fi, Drama.
+    assert ids[:3] == [1, 4, 6]
+
+    shuffled = app_main.build_quick_rate_queue(
+        movies,
+        ["Action", "Sci-Fi", "Drama"],
+        ratings={7: {"title": "Rated Film (1999)", "rating": 5}},
+        watchlist={8: {"movie_id": 8, "title": "Watchlisted Film (2005)"}},
+        skipped_ids={9},
+        seed=2,
+        limit=10,
+    )
+    assert set(m["movie_id"] for m in shuffled) == {1, 2, 3, 4, 5, 6}
+    assert [m["movie_id"] for m in shuffled] != ids
+
+
+def test_render_quick_rate_mounts_component_and_handles_skip_shuffle_rate_watchlist(monkeypatch):
+    from types import SimpleNamespace
+    from unittest.mock import Mock
+
+    captured: list[tuple[str, dict]] = []
+    next_result: dict[str, object] = {}
+    reruns: list[bool] = []
+
+    def fake_component(
+        *,
+        key,
+        data,
+        on_rating_change=None,
+        on_watchlist_change=None,
+        on_delete_rating_change=None,
+        on_skip_change=None,
+        on_shuffle_change=None,
+    ):
+        captured.append((key, data))
+        return SimpleNamespace(**next_result)
+
+    monkeypatch.setattr(app_main, "load_recommendation_grid", lambda: fake_component)
+    monkeypatch.setattr(app_main, "alternate_poster", lambda movie: None)
+    monkeypatch.setattr(app_main.st, "rerun", lambda: reruns.append(True))
+    monkeypatch.setitem(app_main.st.session_state, onboarding_auth.WATCHLIST_KEY, {})
+    monkeypatch.setitem(app_main.st.session_state, app_main.QUICK_RATE_SKIPPED_KEY, set())
+    monkeypatch.setitem(app_main.st.session_state, app_main.QUICK_RATE_SEED_KEY, 0)
+
+    client = Mock(base_url="http://backend", token=None)
+    client.get_rating_options.return_value = {
+        "movies": [
+            {"movie_id": 10, "title": "Inception (2010)", "genres": ["Action", "Sci-Fi"]},
+            {"movie_id": 20, "title": "The Matrix (1999)", "genres": ["Action", "Sci-Fi"]},
+        ]
+    }
+
+    # 1. Skip adds movie_id to session skipped set and reruns.
+    next_result.clear()
+    next_result["skip"] = {"movie_id": 10}
+    app_main.render_quick_rate(client, ["Action", "Sci-Fi"], ["Action", "Sci-Fi"], {})
+    _, data = captured[-1]
+    assert data["layout"] == "quick_rate"
+    assert data["movies"][0]["matched_genres"] == ["Action", "Sci-Fi"]
+    assert 10 in app_main.st.session_state[app_main.QUICK_RATE_SKIPPED_KEY]
+    assert len(reruns) == 1
+
+    # 2. Shuffle increments QUICK_RATE_SEED_KEY and reruns.
+    next_result.clear()
+    next_result["shuffle"] = {"nonce": 123}
+    app_main.render_quick_rate(client, ["Action", "Sci-Fi"], ["Action", "Sci-Fi"], {})
+    assert app_main.st.session_state[app_main.QUICK_RATE_SEED_KEY] == 1
+    assert len(reruns) == 2
+
+    # 3. Rating calls save_or_update_card_rating and reruns.
+    saved: list[tuple] = []
+    monkeypatch.setattr(
+        app_main,
+        "save_or_update_card_rating",
+        lambda *args, **kwargs: saved.append(args) or True,
+    )
+    next_result.clear()
+    next_result["rating"] = {"movie_id": 20, "rating": 5}
+    app_main.render_quick_rate(client, ["Action", "Sci-Fi"], ["Action", "Sci-Fi"], {})
+    assert saved == [(20, "The Matrix (1999)", 5, {})]
+    assert len(reruns) == 3
+
+    # JSX & CSS contracts
+    jsx = (GRID_DIR / "grid.jsx").read_text(encoding="utf-8")
+    css = (GRID_DIR / "grid.css").read_text(encoding="utf-8")
+    assert "export function QuickRateCard" in jsx
+    assert 'data?.layout === "quick_rate"' in jsx
+    assert "Haven't seen" in jsx
+    assert ".qr-card" in css
+    assert ".qr-queue" in css
