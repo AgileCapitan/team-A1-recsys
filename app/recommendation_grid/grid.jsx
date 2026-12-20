@@ -75,20 +75,6 @@ function TrashIcon() {
   );
 }
 
-function ShuffleIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-      <path
-        d="M21 12a9 9 0 1 1-2.64-6.36L21 8m0-5v5h-5"
-        stroke="currentColor"
-        strokeWidth="1.6"
-        strokeLinecap="round"
-        strokeLinejoin="round"
-      />
-    </svg>
-  );
-}
-
 function formatIndex(rank) {
   const num = Number(rank);
   if (!Number.isFinite(num) || num < 1) return "#00";
@@ -868,27 +854,22 @@ export function CardGrid({
 
 export function QuickRateCard({
   movies,
-  totalInBatch,
   onRate,
   onToggleWatchlist,
   onSkip,
-  onShuffle,
   onInspect,
 }) {
-  const [activeIndex, setActiveIndex] = useState(0);
   const [hoveredStar, setHoveredStar] = useState(0);
   const [failedSources, setFailedSources] = useState([]);
   const [dismissedIds, setDismissedIds] = useState([]);
 
   const visibleMovies = movies.filter((m) => !dismissedIds.includes(m.movie_id));
-  const safeIndex = visibleMovies.length > 0 ? activeIndex % visibleMovies.length : 0;
-  const movie = visibleMovies[safeIndex] || null;
+  const movie = visibleMovies[0] || null;
 
   useEffect(() => {
-    setActiveIndex(0);
-    setHoveredStar(0);
-    setDismissedIds([]);
-  }, [movies.map((m) => m.movie_id).join(",")]);
+    const present = new Set(movies.map((m) => m.movie_id));
+    setDismissedIds((prev) => prev.filter((id) => present.has(id)));
+  }, [movies]);
 
   useEffect(() => {
     setHoveredStar(0);
@@ -899,17 +880,7 @@ export function QuickRateCard({
     return (
       <section className="qr-section" aria-label="Quick rate">
         <div className="qr-empty">
-          <p>You've gone through this batch of films.</p>
-          {onShuffle && (
-            <button
-              type="button"
-              className="btn-secondary"
-              onClick={() => onShuffle({ nonce: Date.now() })}
-            >
-              <ShuffleIcon />
-              <span>Load new batch</span>
-            </button>
-          )}
+          <p>You've gone through all suggested films in this batch.</p>
         </div>
       </section>
     );
@@ -940,16 +911,6 @@ export function QuickRateCard({
       : rentBuyProviders.length > 0
         ? `Rent or buy on ${rentBuyProviders.slice(0, 2).join(", ")}`
         : null;
-
-  const totalCount = Math.max(visibleMovies.length, Number(totalInBatch) || visibleMovies.length);
-  const displayPos = safeIndex + 1;
-  const upcoming = [];
-  for (let offset = 1; offset <= Math.min(3, visibleMovies.length - 1); offset += 1) {
-    upcoming.push({
-      movie: visibleMovies[(safeIndex + offset) % visibleMovies.length],
-      idx: (safeIndex + offset) % visibleMovies.length,
-    });
-  }
 
   function advanceWithDismiss(movieId) {
     setDismissedIds((prev) => (prev.includes(movieId) ? prev : [...prev, movieId]));
@@ -990,8 +951,7 @@ export function QuickRateCard({
 
         <div className="qr-info">
           <span className="feature-kicker">
-            Quick rate · {formatIndex(displayPos)} of {totalCount}
-            {matchedLabel}
+            Quick rate{matchedLabel}
           </span>
           <h3>{cleanTitle}</h3>
           {metaParts.length > 0 && <p className="hero-meta">{metaParts.join(" · ")}</p>}
@@ -1086,44 +1046,11 @@ export function QuickRateCard({
           </div>
         </div>
       </article>
-
-      <div className="qr-queue">
-        <div className="qr-queue-left">
-          <span className="ledger-label">Up next</span>
-          <div className="qr-thumbs">
-            {upcoming.map(({ movie: nextMovie, idx }) => {
-              const thumbPoster = nextMovie.poster || nextMovie.alternate_poster;
-              return (
-                <button
-                  key={nextMovie.movie_id}
-                  type="button"
-                  className="qr-thumb"
-                  onClick={() => setActiveIndex(idx)}
-                  title={`Jump to ${nextMovie.title}`}
-                >
-                  {thumbPoster && <img src={thumbPoster} alt="" loading="lazy" />}
-                  <span>{stripYearSuffix(nextMovie.title)}</span>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-        {onShuffle && (
-          <button
-            type="button"
-            className="qr-shuffle-btn"
-            onClick={() => onShuffle({ nonce: Date.now() })}
-          >
-            <ShuffleIcon />
-            <span>New batch</span>
-          </button>
-        )}
-      </div>
     </section>
   );
 }
 
-function GridApp({ data, onRate, onToggleWatchlist, onDeleteRating, onSkip, onShuffle }) {
+function GridApp({ data, onRate, onToggleWatchlist, onDeleteRating, onSkip }) {
   const [selectedId, setSelectedId] = useState(null);
   const movies = data?.movies ?? [];
   const selectedMovie =
@@ -1144,11 +1071,9 @@ function GridApp({ data, onRate, onToggleWatchlist, onDeleteRating, onSkip, onSh
       <>
         <QuickRateCard
           movies={movies}
-          totalInBatch={data.total_in_batch}
           onRate={onRate}
           onToggleWatchlist={onToggleWatchlist}
           onSkip={onSkip}
-          onShuffle={onShuffle}
           onInspect={handleInspect}
         />
         <MovieDetailModal
@@ -1254,7 +1179,6 @@ export default function render({ parentElement, data, setTriggerValue }) {
   const onToggleWatchlist = (payload) => setTriggerValue("watchlist", payload);
   const onDeleteRating = (payload) => setTriggerValue("delete_rating", payload);
   const onSkip = (payload) => setTriggerValue("skip", payload);
-  const onShuffle = (payload) => setTriggerValue("shuffle", payload);
   root.render(
     <GridApp
       data={data}
@@ -1262,7 +1186,6 @@ export default function render({ parentElement, data, setTriggerValue }) {
       onToggleWatchlist={onToggleWatchlist}
       onDeleteRating={onDeleteRating}
       onSkip={onSkip}
-      onShuffle={onShuffle}
     />,
   );
 }
