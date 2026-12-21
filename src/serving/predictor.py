@@ -327,6 +327,7 @@ class ModelPredictor(BasePredictor):
         top_k: int = 5,
         region: str = DEFAULT_REGION,
         providers: list[str] | None = None,
+        exclude_movie_ids: set[int] | None = None,
     ) -> list[dict[str, Any]]:
         """Score unseen movies for a cold-start user from inline genre and rating inputs."""
         if self.new_user_recommender is None:
@@ -338,6 +339,7 @@ class ModelPredictor(BasePredictor):
             ratings=ratings,
             top_k=top_k,
             allowed_movie_ids=allowed_ids,
+            excluded_movie_ids=exclude_movie_ids,
         )
         return [
             {

@@ -525,3 +525,45 @@ def test_grid_jsx_and_css_watchlist_contracts():
     assert ".watchlist-button" in css
     assert ".watchlist-button.is-saved" in css
     assert json.loads((GRID_DIR / "package.json").read_text(encoding="utf-8"))["scripts"]["build"]
+
+
+def test_recommend_for_me_excludes_watchlisted_movies_and_restores_on_remove(tmp_path):
+    predictor = _build_fixture_predictor(tmp_path)
+    store = UserStore(tmp_path / "rec_exclude_watchlist.sqlite3")
+    token, profile = store.register_user("wlrecuser", "watchlist-secret-password")
+    store.update_genres(profile["id"], ["Action", "Comedy", "Sci-Fi", "Drama"])
+    store.save_rating(profile["id"], 10, 5, "Toy Action (1995)")
+    store.save_rating(profile["id"], 20, 4, "Comedy Night (1998)")
+    store.save_rating(profile["id"], 30, 5, "Space Quest (2001)")
+
+    app.dependency_overrides[get_predictor] = lambda: predictor
+    app.dependency_overrides[get_user_store] = lambda: store
+    try:
+        client = TestClient(app)
+        headers = {"Authorization": f"Bearer {token}"}
+
+        before = client.get("/recommend/me", params={"top_k": 5}, headers=headers)
+        assert before.status_code == 200
+        before_ids = [rec["movie_id"] for rec in before.json()["recommendations"]]
+        assert before_ids, "Expected at least one recommendation before adding to watchlist"
+        target_id = before_ids[0]
+
+        # Adding the top recommendation to Watchlist removes it from /recommend/me.
+        add_resp = client.post("/watchlist", json={"movie_id": target_id}, headers=headers)
+        assert add_resp.status_code == 201
+
+        after_add = client.get("/recommend/me", params={"top_k": 5}, headers=headers)
+        assert after_add.status_code == 200
+        after_add_ids = [rec["movie_id"] for rec in after_add.json()["recommendations"]]
+        assert target_id not in after_add_ids
+
+        # Removing it from Watchlist makes it eligible to return in /recommend/me again.
+        del_resp = client.delete(f"/watchlist/{target_id}", headers=headers)
+        assert del_resp.status_code == 204
+
+        after_remove = client.get("/recommend/me", params={"top_k": 5}, headers=headers)
+        assert after_remove.status_code == 200
+        after_remove_ids = [rec["movie_id"] for rec in after_remove.json()["recommendations"]]
+        assert target_id in after_remove_ids
+    finally:
+        app.dependency_overrides.clear()

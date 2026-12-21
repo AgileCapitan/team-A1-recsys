@@ -236,6 +236,7 @@ class NewUserRecommender:
         *,
         max_cold_start_slots: int | None = None,
         allowed_movie_ids: set[int] | None = None,
+        excluded_movie_ids: set[int] | None = None,
     ) -> list[dict[str, Any]]:
         selected_genres = set(genres)
         if not selected_genres or selected_genres.difference(self.genres):
@@ -266,11 +267,15 @@ class NewUserRecommender:
         )
         user = update_factors(observations, rated_item_factors, self.regularization, model.mean)[0]
 
+        excluded_ids = {int(mid) for mid in ratings}
+        if excluded_movie_ids:
+            excluded_ids |= {int(mid) for mid in excluded_movie_ids}
+
         trained_scores = model.mean + user[0] + model.movies[:, 0] + model.movies[:, 1:] @ user[1:]
         trained_candidates = [
             (int(movie_id), float(score))
             for movie_id, score in zip(model.movie_ids, trained_scores, strict=True)
-            if movie_id not in ratings
+            if int(movie_id) not in excluded_ids
             and not selected_genres.isdisjoint(self.catalog[movie_id]["genres"])
             and (allowed_movie_ids is None or int(movie_id) in allowed_movie_ids)
         ]
@@ -278,7 +283,7 @@ class NewUserRecommender:
 
         cold_candidates: list[tuple[int, float, int, float]] = []
         for movie_id in self.cold_start_ids:
-            if movie_id in ratings:
+            if int(movie_id) in excluded_ids:
                 continue
             if allowed_movie_ids is not None and int(movie_id) not in allowed_movie_ids:
                 continue

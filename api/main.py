@@ -670,6 +670,7 @@ def recommend(
     resolved_region = _resolve_region(request.region)
     watched_ids = (
         {int(item["movie_id"]) for item in current_user["ratings"]}
+        | {int(item["movie_id"]) for item in current_user.get("watchlist", [])}
         if current_user is not None
         else set()
     )
@@ -728,7 +729,7 @@ def recommend(
     summary="Get personalized recommendations for the authenticated user",
     description=(
         "Computes recommendations from the authenticated user's persisted genres and ratings "
-        "in the database, automatically excluding all already-rated movies."
+        "in the database, automatically excluding already-rated and watchlisted movies."
     ),
     status_code=status.HTTP_200_OK,
 )
@@ -760,15 +761,30 @@ def recommend_for_me(
         else list(current_user.get("streaming_providers", []))
     )
     saved_ratings = {int(item["movie_id"]): int(item["rating"]) for item in current_user["ratings"]}
+    watchlist_ids = {int(item["movie_id"]) for item in current_user.get("watchlist", [])}
 
     try:
-        recommendations_raw = model_predictor.recommend_new_user(
-            genres=selected_genres,
-            ratings=saved_ratings,
-            top_k=top_k,
-            region=resolved_region,
-            providers=selected_providers,
-        )
+        try:
+            recommendations_raw = model_predictor.recommend_new_user(
+                genres=selected_genres,
+                ratings=saved_ratings,
+                top_k=top_k,
+                region=resolved_region,
+                providers=selected_providers,
+                exclude_movie_ids=watchlist_ids,
+            )
+        except TypeError:
+            recommendations_raw = model_predictor.recommend_new_user(
+                genres=selected_genres,
+                ratings=saved_ratings,
+                top_k=top_k,
+                region=resolved_region,
+                providers=selected_providers,
+            )
+            if watchlist_ids:
+                recommendations_raw = [
+                    rec for rec in recommendations_raw if int(rec["movie_id"]) not in watchlist_ids
+                ]
     except ValueError as exc:
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
